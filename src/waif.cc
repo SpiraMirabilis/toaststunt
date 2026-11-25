@@ -811,6 +811,7 @@ waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
         idx = alloc_propval_offset(w, pdef_idx);
         w->propvals[idx] = var_ref(val);
     }
+    db->note_waif_changed(w);
     return E_NONE;
 }
 
@@ -955,11 +956,23 @@ write_waif(DbWriter& out, Var v)
 }
 
 void
-waif_after_saving()
+waif_after_saving(bool complete)
 {
     myfree(saved_waifs, M_WAIF_XTRA);
-    if (n_saved_waifs != waif_count)
+    if (complete && n_saved_waifs != waif_count)
         errlog("WARN: waif_count != n_saved_waifs!\n");
+}
+
+unsigned long
+waif_saved_count()
+{
+    return n_saved_waifs;
+}
+
+unsigned long
+waif_live_count()
+{
+    return waif_count;
 }
 
 void

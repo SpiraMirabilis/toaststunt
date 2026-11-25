@@ -837,7 +837,9 @@ main_loop(void)
          * map a `never' result from the task subsystem into 2.
          */
         int task_useconds = next_task_start();
-        int useconds_left = task_useconds < 0 ? 1000000 : task_useconds;
+        int useconds_left = task_useconds < 0 || task_useconds > 1000000
+                            ? 1000000 : task_useconds;
+                            /* at most a second, for db->flush() below */
         shandle *h, *nexth;
 
 #ifdef ENABLE_GC
@@ -886,6 +888,11 @@ main_loop(void)
         recycle_waifs();
 
         network_process_io(useconds_left);
+
+        /* Lets an incremental backend commit what changed; a no-op for
+         * flat files.
+         */
+        db->flush(FLUSH_IF_FULL);
 
         run_ready_tasks();
 

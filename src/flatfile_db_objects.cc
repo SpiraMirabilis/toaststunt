@@ -525,7 +525,7 @@ FlatFileDatabase::abandon_anonymous_object(Objid oid)
     Object *o = objects[oid];
     objects[oid] = nullptr;
     destroy_anonymous_object(as_anon(o));
-    myfree(o, M_ANON);
+    free_anonymous_object(as_anon(o));	/* lets a backend forget it */
 }
 
 int

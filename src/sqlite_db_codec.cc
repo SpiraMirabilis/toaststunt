@@ -7,6 +7,8 @@
 
 #ifdef SQLITE3_FOUND
 
+#include <time.h>
+
 #include <map>
 #include <string>
 #include <vector>
@@ -125,6 +127,29 @@ SqliteDatabase::check_schema(void)
 
 /*********** Values ***********/
 
+/* True iff V is or contains a waif (not counting the property values of
+ * anonymous objects, which are stored separately).
+ */
+bool
+SqliteDatabase::contains_waif(Var v)
+{
+    switch ((int) v.type) {
+    case TYPE_WAIF:
+	return true;
+    case TYPE_LIST:
+	for (Num i = 1; i <= v.v.list[0].v.num; i++)
+	    if (contains_waif(v.v.list[i]))
+		return true;
+	return false;
+    case TYPE_MAP:
+	return mapforeach(v, [](Var key, Var value, void *, int) -> int {
+		return contains_waif(key) || contains_waif(value);
+	    }, nullptr) != 0;
+    default:
+	return false;
+    }
+}
+
 /* Binds the type code of V to column TYPE_COL and its value to the next
  * column.  Iterators are stored as their current value, as in the text
  * format.
@@ -171,7 +196,22 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v)
     case TYPE_LIST:
     case TYPE_MAP:
     case TYPE_WAIF:
-	s.bind_text(type_col + 1, json_encode_value(v));
+	if (!full_pass && contains_waif(v)) {
+	    /* Left to a full rewrite; see commit_changes(). */
+	    waif_seen = true;
+	    s.bind_null(type_col + 1);
+	    break;
+	}
+	{
+	    struct timespec t0, t1;
+
+	    clock_gettime(CLOCK_MONOTONIC, &t0);
+	    std::string json = json_encode_value(v);
+	    clock_gettime(CLOCK_MONOTONIC, &t1);
+	    encode_seconds += (t1.tv_sec - t0.tv_sec)
+			      + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+	    s.bind_text(type_col + 1, json);
+	}
 	break;
     default:
 	errlog("SQLITE: Unknown type (%d) in value\n", (int) v.type);
@@ -254,87 +294,144 @@ SqliteDatabase::rowid_of(Object *o)
 }
 
 bool
-SqliteDatabase::write_object(Object *o, sqlite3_int64 rowid)
+SqliteDatabase::write_object_row(Object *o, sqlite3_int64 rowid)
 {
-    {
-	Stmt s(this, "INSERT INTO objects (id, name, flags, owner, location,"
-		     " contents, parents, children, last_move)"
-		     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    Stmt s(this, "INSERT OR REPLACE INTO objects (id, name, flags, owner,"
+		 " location, contents, parents, children, last_move)"
+		 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
-	s.bind_int(1, rowid);
-	s.bind_blob(2, o->name, strlen(o->name));
-	s.bind_int(3, o->flags);
-	s.bind_int(4, o->owner);
-	s.bind_int(5, o->location.v.obj);
-	s.bind_text(6, json_encode_value(o->contents));
-	s.bind_text(7, json_encode_value(o->parents));
-	s.bind_text(8, json_encode_value(o->children));
-	s.bind_text(9, json_encode_value(o->last_move));
-	if (!s.done())
-	    return false;
-    }
+    s.bind_int(1, rowid);
+    s.bind_blob(2, o->name, strlen(o->name));
+    s.bind_int(3, o->flags);
+    s.bind_int(4, o->owner);
+    s.bind_int(5, o->location.v.obj);
+    s.bind_text(6, json_encode_value(o->contents));
+    s.bind_text(7, json_encode_value(o->parents));
+    s.bind_text(8, json_encode_value(o->children));
+    s.bind_text(9, json_encode_value(o->last_move));
+    return s.done();
+}
 
-    for (int i = 0; i < o->nverbdefs; i++) {
-	Stmt s(this, "INSERT INTO verbs (object, idx, names, owner, flags,"
-		     " dobj, prep, iobj, code)"
-		     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-	Verbdef *v = &o->verbdefs[i];
-	unsigned short perms = (unsigned short) v->perms;
+bool
+SqliteDatabase::write_verb(Object *o, sqlite3_int64 rowid, int i)
+{
+    Stmt s(this, "INSERT OR REPLACE INTO verbs (object, idx, names, owner,"
+		 " flags, dobj, prep, iobj, code)"
+		 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    Verbdef *v = &o->verbdefs[i];
+    unsigned short perms = (unsigned short) v->perms;
 
-	s.bind_int(1, rowid);
-	s.bind_int(2, i);
-	s.bind_blob(3, v->name, strlen(v->name));
-	s.bind_int(4, v->owner);
-	s.bind_int(5, perms & ~ARGSPEC_BITS);
-	s.bind_int(6, (perms >> DOBJSHIFT) & OBJMASK);
-	s.bind_int(7, v->prep);
-	s.bind_int(8, (perms >> IOBJSHIFT) & OBJMASK);
-	if (v->program) {
-	    std::string code = program_source(v->program);
-	    s.bind_blob(9, code.data(), code.size());
-	} else
-	    s.bind_null(9);
-	if (!s.done())
-	    return false;
-    }
+    s.bind_int(1, rowid);
+    s.bind_int(2, i);
+    s.bind_blob(3, v->name, strlen(v->name));
+    s.bind_int(4, v->owner);
+    s.bind_int(5, perms & ~ARGSPEC_BITS);
+    s.bind_int(6, (perms >> DOBJSHIFT) & OBJMASK);
+    s.bind_int(7, v->prep);
+    s.bind_int(8, (perms >> IOBJSHIFT) & OBJMASK);
+    if (v->program) {
+	std::string code = program_source(v->program);
+	s.bind_blob(9, code.data(), code.size());
+    } else
+	s.bind_null(9);
+    return s.done();
+}
 
-    for (int i = 0; i < o->propdefs.cur_length; i++) {
-	Stmt s(this, "INSERT INTO propdefs (object, idx, name)"
-		     " VALUES (?, ?, ?)");
-	const char *name = o->propdefs.l[i].name;
+bool
+SqliteDatabase::write_propdef(Object *o, sqlite3_int64 rowid, int i)
+{
+    Stmt s(this, "INSERT OR REPLACE INTO propdefs (object, idx, name)"
+		 " VALUES (?, ?, ?)");
+    const char *name = o->propdefs.l[i].name;
 
-	s.bind_int(1, rowid);
-	s.bind_int(2, i);
-	s.bind_blob(3, name, strlen(name));
-	if (!s.done())
-	    return false;
-    }
+    s.bind_int(1, rowid);
+    s.bind_int(2, i);
+    s.bind_blob(3, name, strlen(name));
+    return s.done();
+}
 
-    std::vector<std::pair<Object *, int> > layout;
+/* The definer and propdef index of each of O's property value slots. */
+bool
+SqliteDatabase::property_layout(Object *o, sqlite3_int64 rowid,
+				std::vector<std::pair<Object *, int> >& layout)
+{
     priv_property_layout(o, layout);
     if (layout.size() != o->nval) {
 	errlog("SQLITE: Object %lld has %u property values but %u property "
 	       "slots\n", (long long) rowid, o->nval, (unsigned) layout.size());
 	return false;
     }
-    for (unsigned i = 0; i < o->nval; i++) {
-	Stmt s(this, "INSERT INTO propvals (object, definer, name, owner,"
-		     " perms, type, value)"
-		     " VALUES (?, ?, ?, ?, ?, ?, ?)");
-	Object *definer = layout[i].first;
-	const char *name = definer->propdefs.l[layout[i].second].name;
-	Pval *p = &o->propval[i];
+    return true;
+}
 
+bool
+SqliteDatabase::write_propval(Object *o, sqlite3_int64 rowid, unsigned i,
+			      std::vector<std::pair<Object *, int> >& layout)
+{
+    Stmt s(this, "INSERT OR REPLACE INTO propvals (object, definer, name,"
+		 " owner, perms, type, value)"
+		 " VALUES (?, ?, ?, ?, ?, ?, ?)");
+    Object *definer = layout[i].first;
+    const char *name = definer->propdefs.l[layout[i].second].name;
+    Pval *p = &o->propval[i];
+
+    s.bind_int(1, rowid);
+    s.bind_int(2, definer == o ? rowid : rowid_of(definer));
+    s.bind_blob(3, name, strlen(name));
+    s.bind_int(4, p->owner);
+    s.bind_int(5, p->perms);
+    bind_value(s, 6, p->var);
+    return s.done();
+}
+
+/* Deletes the rows holding the given parts of object ROWID. */
+bool
+SqliteDatabase::delete_rows(sqlite3_int64 rowid, unsigned parts)
+{
+    bool ok = true;
+
+    if (parts & CH_OBJECT) {
+	Stmt s(this, "DELETE FROM objects WHERE id = ?");
 	s.bind_int(1, rowid);
-	s.bind_int(2, definer == o ? rowid : rowid_of(definer));
-	s.bind_blob(3, name, strlen(name));
-	s.bind_int(4, p->owner);
-	s.bind_int(5, p->perms);
-	bind_value(s, 6, p->var);
-	if (!s.done())
-	    return false;
+	ok = ok && s.done();
     }
+    if (parts & CH_VERBS) {
+	Stmt s(this, "DELETE FROM verbs WHERE object = ?");
+	s.bind_int(1, rowid);
+	ok = ok && s.done();
+    }
+    if (parts & CH_PROPDEFS) {
+	Stmt s(this, "DELETE FROM propdefs WHERE object = ?");
+	s.bind_int(1, rowid);
+	ok = ok && s.done();
+    }
+    if (parts & CH_PROPVALS) {
+	Stmt s(this, "DELETE FROM propvals WHERE object = ?");
+	s.bind_int(1, rowid);
+	ok = ok && s.done();
+    }
+    return ok;
+}
 
+/* Writes all of object O's rows.  Any old rows must have been deleted. */
+bool
+SqliteDatabase::write_object(Object *o, sqlite3_int64 rowid)
+{
+    std::vector<std::pair<Object *, int> > layout;
+
+    if (!write_object_row(o, rowid))
+	return false;
+    for (int i = 0; i < o->nverbdefs; i++)
+	if (!write_verb(o, rowid, i))
+	    return false;
+    for (int i = 0; i < o->propdefs.cur_length; i++)
+	if (!write_propdef(o, rowid, i))
+	    return false;
+    if (!property_layout(o, rowid, layout))
+	return false;
+    for (unsigned i = 0; i < o->nval; i++)
+	if (!write_propval(o, rowid, i, layout))
+	    return false;
     return true;
 }
 
@@ -521,9 +618,24 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 
 /*********** Database-wide state ***********/
 
-bool
-SqliteDatabase::write_meta(void)
+std::string
+SqliteDatabase::meta_fingerprint(void)
 {
+    return std::to_string(last_used_objid()) + " "
+	   + std::to_string(next_anon) + " " + json_encode_value(all_users_list);
+}
+
+/* Writes the meta table, unless FORCE is false and it hasn't changed. */
+bool
+SqliteDatabase::write_meta(bool force)
+{
+    std::string fp = meta_fingerprint();
+
+    if (!force && fp == last_meta)
+	return true;
+    if (!audit_pass)
+	last_meta = fp;
+
     Stmt s(this, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
 
     s.bind_text(1, "schema_version");
@@ -552,11 +664,10 @@ SqliteDatabase::write_meta(void)
 }
 
 bool
-SqliteDatabase::write_runtime(void)
+SqliteDatabase::write_runtime(const std::string& pending,
+			      const std::string& tasks,
+			      const std::string& conns)
 {
-    std::string pending = capture_runtime_text(runtime.write_pending_finalization);
-    std::string tasks = capture_runtime_text(runtime.write_task_queue);
-    std::string conns = capture_runtime_text(runtime.write_connections);
     Stmt s(this, "INSERT OR REPLACE INTO runtime (id, pending_finalization,"
 		 " task_queue, connections) VALUES (1, ?, ?, ?)");
 
@@ -720,8 +831,11 @@ SqliteDatabase::load_db(void)
 	for (size_t i = 0; i < anon_rows.size(); i++)
 	    if (anon_loaded[i])
 		anon_numbers[objects[last + 1 + (Objid) i]] = anon_rows[i];
+	    else
+		deleted_rows.insert(-anon_rows[i]);	/* garbage */
 	priv_after_load();
 	waif_after_loading();
+	stored_waifs = waif_live_count() > 0;
     }
     anon_slot.clear();
 

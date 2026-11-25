@@ -479,6 +479,12 @@ public:
 				 * object's properties or ancestry change.
 				 */
 
+    virtual void note_waif_changed(Waif *) {}
+				/* Called after a property value of a waif
+				 * changes in place.  (Other changes to stored
+				 * state go through this interface.)
+				 */
+
     virtual int add_propdef(Var obj, const char *pname,
     			  Var value, Objid owner,
     			  unsigned flags) = 0;
