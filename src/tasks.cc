@@ -424,9 +424,13 @@ ensure_usage(tqueue * tq)
 char *
 default_flush_command(void)
 {
-    const char *str = server_string_option("default_flush_command", ".flush");
+    char *str = server_string_option("default_flush_command", ".flush");
 
-    return (str && str[0] != '\0') ? str_dup(str) : nullptr;
+    if (str && str[0] == '\0') {
+	free_str(str);
+	str = nullptr;
+    }
+    return str;
 }
 
 static tqueue *
@@ -660,7 +664,9 @@ start_programming(tqueue * tq, char *argstr)
         tq->program_object = h->definer.v.obj;
         tq->program_verb = str_dup(vname);
 #ifdef LOG_CODE_CHANGES
-        oklog("CODE_CHANGE: %s (#%" PRIdN ") set verb #%" PRIdN ":%s via .PROGRAM\n", db->object_name(tq->player), tq->player, tq->program_object, tq->program_verb);
+        const char *name = db->object_name(tq->player);
+        oklog("CODE_CHANGE: %s (#%" PRIdN ") set verb #%" PRIdN ":%s via .PROGRAM\n", name, tq->player, tq->program_object, tq->program_verb);
+        free_str(name);
 #endif
     }
 }
@@ -1240,9 +1246,11 @@ check_user_task_limit(Objid user)
     Var v;
 
     if (db->valid(user)
-            && db->find_property(Var::new_obj(user), "queued_task_limit", &v).has_value()
-            && v.type == TYPE_INT)
-        limit = v.v.num;
+	&& db->find_property(Var::new_obj(user), "queued_task_limit", &v)) {
+	if (v.type == TYPE_INT)
+	    limit = v.v.num;
+	free_var(v);
+    }
 
     if (limit < 0)
         limit = server_int_option("queued_task_limit", -1);
@@ -2223,9 +2231,14 @@ find_verb_for_programming(Objid player, const char *verbref,
         *message = "Permission denied.";
         h.reset();
     } else {
-        stream_printf(str, "Now programming %s:%s.  Use \".\" to end.",
-                      db->object_name(oid), db->verb_names(*h));
-        *message = reset_stream(str);
+	const char *oname = db->object_name(oid);
+	const char *vnames = db->verb_names(*h);
+
+	stream_printf(str, "Now programming %s:%s.  Use \".\" to end.",
+		      oname, vnames);
+	free_str(oname);
+	free_str(vnames);
+	*message = reset_stream(str);
     }
 
     return h;

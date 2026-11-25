@@ -702,16 +702,21 @@ waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
      * flags and owner.  Get the value from the class object if
      * the waif's value is clear.
      */
+    bool from_class = (prop->type == TYPE_CLEAR);   /* a new reference */
     h = db->find_property(Var::new_obj(w->_class), name,
-                         prop->type == TYPE_CLEAR ? prop : nullptr);
+                         from_class ? prop : nullptr);
     if (!h.has_value())
         panic_moo("waif propdef update failed in waif_get_prop");
     else if (h->built_in != BP_NONE)
         panic_moo("built-in property beginning with WAIF_PROP_PREFIX?!");
-    else if (!waif_property_allows(w, *h, progr, PF_READ))
+    else if (!waif_property_allows(w, *h, progr, PF_READ)) {
+        if (from_class)
+            free_var(*prop);
         return E_PERM;
+    }
 
-    *prop = var_ref(*prop);
+    if (!from_class)
+        *prop = var_ref(*prop);
     return E_NONE;
 }
 

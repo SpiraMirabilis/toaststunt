@@ -309,16 +309,23 @@ bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
     else if (!db->is_valid(obj))
         e = E_INVARG;
     else {
-        h = db->find_property(obj, pname, nullptr);
-        if (!h.has_value())
-            e = E_PROPNF;
-        else if (!h->built_in && !db->property_allows(*h, progr, PF_READ))
-            e = E_PERM;
-        else {
-            r.type = TYPE_INT;
-            r.v.num = (!h->built_in && db->property_value(*h).type == TYPE_CLEAR);
-            e = E_NONE;
-        }
+	h = db->find_property(obj, pname, nullptr);
+	if (!h.has_value())
+	    e = E_PROPNF;
+	else if (!h->built_in && !db->property_allows(*h, progr, PF_READ))
+	    e = E_PERM;
+	else {
+	    r.type = TYPE_INT;
+	    if (h->built_in)
+		r.v.num = 0;
+	    else {
+		Var v = db->property_value(*h);
+
+		r.v.num = (v.type == TYPE_CLEAR);
+		free_var(v);
+	    }
+	    e = E_NONE;
+	}
     }
 
     free_var(arglist);

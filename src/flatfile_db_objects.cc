@@ -881,7 +881,7 @@ Var
 FlatFileDatabase::object_parents2(Var obj)
 {
     return (TYPE_ANON == obj.type) ?
-           priv_object_parents(obj.v.anon) :
+           var_ref(priv_object_parents(obj.v.anon)) :
            object_parents(obj.v.obj);
 }
 
@@ -889,7 +889,7 @@ Var
 FlatFileDatabase::object_children2(Var obj)
 {
     return (TYPE_ANON == obj.type) ?
-           priv_object_children(obj.v.anon) :
+           var_ref(priv_object_children(obj.v.anon)) :
            object_children(obj.v.obj);
 }
 
@@ -958,7 +958,7 @@ FlatFileDatabase::priv_set_object_name(Object *o, const char *name)
 const char *
 FlatFileDatabase::object_name(Objid oid)
 {
-    return priv_object_name(objects[oid]);
+    return str_ref(priv_object_name(objects[oid]));
 }
 
 void
@@ -982,13 +982,13 @@ FlatFileDatabase::priv_object_children(Object *o)
 Var
 FlatFileDatabase::object_parents(Objid oid)
 {
-    return priv_object_parents(objects[oid]);
+    return var_ref(priv_object_parents(objects[oid]));
 }
 
 Var
 FlatFileDatabase::object_children(Objid oid)
 {
-    return priv_object_children(objects[oid]);
+    return var_ref(priv_object_children(objects[oid]));
 }
 
 int
@@ -1034,11 +1034,12 @@ FlatFileDatabase::check_children_of_object(Var obj, Var anon_kids)
         return 1;
 
     FOR_EACH (kid, anon_kids, i, c) {
-        Var parents = object_parents2(kid);
-        if (TYPE_ANON != kid.type
-                || ((TYPE_OBJ == parents.type && !equality(obj, parents, 0))
-                    || (TYPE_LIST == parents.type && !ismember(obj, parents, 0))))
-            return 0;
+	if (TYPE_ANON != kid.type)
+	    return 0;
+	Var parents = priv_object_parents(kid.v.anon);
+	if ((TYPE_OBJ == parents.type && !equality(obj, parents, 0))
+	    || (TYPE_LIST == parents.type && !ismember(obj, parents, 0)))
+	    return 0;
     }
 
     return 1;
@@ -1336,7 +1337,7 @@ FlatFileDatabase::is_user(Objid oid)
 Var
 FlatFileDatabase::all_users(void)
 {
-    return all_users_list;
+    return var_ref(all_users_list);
 }
 
 void

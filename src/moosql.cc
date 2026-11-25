@@ -681,9 +681,11 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr)
     Var serv_opts = get_system_property("server_options");
     if (serv_opts.type == TYPE_OBJ && db->valid(serv_opts.v.obj)) {
         Var value;
-        std::optional<PropRef> h = db->find_property(serv_opts, "default_mysql_options", &value);
-        if (h.has_value() && value.type == TYPE_MAP)
-            mapforeach(value, compare_options, (void *)wrapper);
+        if (db->find_property(serv_opts, "default_mysql_options", &value)) {
+            if (value.type == TYPE_MAP)
+                mapforeach(value, compare_options, (void *)wrapper);
+            free_var(value);
+        }
     }
     free_var(serv_opts);
     return make_var_pack(Var::new_obj(wrapper->id));

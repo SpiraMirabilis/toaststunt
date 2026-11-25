@@ -659,10 +659,9 @@ get_system_property(const char *name)
     }
     h = db->find_property(Var::new_obj(SYSTEM_OBJECT), name, &value);
     if (!h.has_value()) {
-        value.type = TYPE_ERR;
-        value.v.err = E_PROPNF;
-    } else if (!h->built_in) /* make two cases the same */
-        value = var_ref(value);
+	value.type = TYPE_ERR;
+	value.v.err = E_PROPNF;
+    }
     return value;
 }
 

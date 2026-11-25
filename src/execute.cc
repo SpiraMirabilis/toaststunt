@@ -679,40 +679,45 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass, bool
     Var v;
 
     if (do_pass) {
-        Objid where;
+	Objid where;
 
-        if (!db->is_valid(RUN_ACTIV.vloc))
-            return E_INVIND;
+	if (!db->is_valid(RUN_ACTIV.vloc))
+	    return E_INVIND;
 
-        Var parents = db->object_parents2(RUN_ACTIV.vloc);
+	Var parents = db->object_parents2(RUN_ACTIV.vloc);
 
-        if (TYPE_LIST == parents.type) {
-            if (listlength(parents) == 0)
-                return E_INVIND;
-            /* Loop over each parent, looking for the first parent
-             * that defines a suitable verb that we can pass to.
-             */
-            Var parent;
-            int i, c;
-            FOR_EACH(parent, parents, i, c) {
-                where = parent.v.obj;
-                h = db->find_callable_verb(Var::new_obj(where), vname);
-                if (h.has_value())
-                    break;
-            }
-        }
-        else if (TYPE_OBJ == parents.type) {
-            /* Look for a suitable verb on the parent, if the parent
-             * is valid.
-             */
-            where = parents.v.obj;
-            if (!db->valid(where))
-                return E_INVIND;
-            h = db->find_callable_verb(Var::new_obj(where), vname);
-        }
-        else {
-            return E_VERBNF;
-        }
+	if (TYPE_LIST == parents.type) {
+	    if (listlength(parents) == 0) {
+		free_var(parents);
+		return E_INVIND;
+	    }
+	    /* Loop over each parent, looking for the first parent
+	     * that defines a suitable verb that we can pass to.
+	     */
+	    Var parent;
+	    int i, c;
+	    FOR_EACH(parent, parents, i, c) {
+		where = parent.v.obj;
+		h = db->find_callable_verb(Var::new_obj(where), vname);
+		if (h.has_value())
+		    break;
+	    }
+	    free_var(parents);
+	}
+	else if (TYPE_OBJ == parents.type) {
+	    /* Look for a suitable verb on the parent, if the parent
+	     * is valid.
+	     */
+	    where = parents.v.obj;
+	    free_var(parents);
+	    if (!db->valid(where))
+		return E_INVIND;
+	    h = db->find_callable_verb(Var::new_obj(where), vname);
+	}
+	else {
+	    free_var(parents);
+	    return E_VERBNF;
+	}
     }
     else {
         if (TYPE_ANON == _this.type && db->is_valid(_this))
@@ -729,13 +734,13 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass, bool
         return E_MAXREC;
 
     program = db->verb_program(*h);
-    RUN_ACTIV.prog = program_ref(program);
+    RUN_ACTIV.prog = program;
     RUN_ACTIV._this = var_ref(_this);
     RUN_ACTIV.progr = db->verb_owner(*h);
     RUN_ACTIV.recv = recv;
     RUN_ACTIV.vloc = var_ref(h->definer);
     RUN_ACTIV.verb = str_ref(vname);
-    RUN_ACTIV.verbname = str_ref(db->verb_names(*h));
+    RUN_ACTIV.verbname = db->verb_names(*h);
     RUN_ACTIV.debug = (db->verb_flags(*h) & VF_DEBUG);
     RUN_ACTIV.threaded = should_thread;
 
@@ -1925,12 +1930,11 @@ finish_comparison:
 
                         if (built_in
                                 ? bi_prop_protected(built_in, RUN_ACTIV.progr)
-                                : !db->property_allows(*h, RUN_ACTIV.progr, PF_READ))
+                                : !db->property_allows(*h, RUN_ACTIV.progr, PF_READ)) {
+                            free_var(prop);
                             PUSH_ERROR(E_PERM);
-                        else if (built_in)
-                            PUSH(prop); /* it's already freshly allocated */
-                        else
-                            PUSH_REF(prop);
+                        } else
+                            PUSH(prop); /* already a new reference */
                     }
                 }
             }
@@ -1972,12 +1976,11 @@ finish_comparison:
                         PUSH_X_NOT_FOUND(E_PROPNF, propname, obj);
                     } else if (built_in
                                ? bi_prop_protected(built_in, RUN_ACTIV.progr)
-                               : !db->property_allows(*h, RUN_ACTIV.progr, PF_READ))
+                               : !db->property_allows(*h, RUN_ACTIV.progr, PF_READ)) {
+                        free_var(prop);
                         PUSH_ERROR(E_PERM);
-                    else if (built_in)
-                        PUSH(prop); /* it's already freshly allocated */
-                    else
-                        PUSH_REF(prop);
+                    } else
+                        PUSH(prop); /* already a new reference */
                 }
             }
             break;
@@ -2178,8 +2181,11 @@ finish_comparison:
 #define         MATCH_TYPE(t1, t2)                      \
 else if (obj.type == TYPE_##t1) {           \
     h = db->find_property(system, #t2 "_proto", &p); \
-    if (h.has_value() && p.type == TYPE_OBJ && db->valid(p.v.obj))  \
-        recv = p.v.obj;                 \
+    if (h.has_value()) {                            \
+        if (p.type == TYPE_OBJ && db->valid(p.v.obj))   \
+            recv = p.v.obj;                         \
+        free_var(p);                                \
+    }                                               \
 }
                     if (obj.type == TYPE_ANON)
                         recv = NOTHING;
@@ -3312,10 +3318,18 @@ do_server_verb_task(Var _this, const char *verb, Var args, const VerbRef& h,
                     Objid player, const char *argstr, Var *result,
                     int do_db_tracebacks)
 {
-    return do_server_program_task(_this, verb, args, h.definer,
-                                  db->verb_names(h), db->verb_program(h),
-                                  db->verb_owner(h), db->verb_flags(h) & VF_DEBUG,
-                                  player, argstr, result, do_db_tracebacks);
+    const char *names = db->verb_names(h);
+    Program *program = db->verb_program(h);
+    enum outcome ret;
+
+    ret = do_server_program_task(_this, verb, args, h.definer,
+				 names, program,
+				 db->verb_owner(h), db->verb_flags(h) & VF_DEBUG,
+				 player, argstr, result, do_db_tracebacks);
+    free_str(names);
+    free_program(program);
+
+    return ret;
 }
 
 enum outcome
@@ -3384,7 +3398,7 @@ do_input_task(Objid user, Parsed_Command * pc, Objid recv, const VerbRef& vh)
     RUN_ACTIV.recv = recv;
     RUN_ACTIV.vloc = var_ref(vh.definer);
     RUN_ACTIV.verb = str_ref(pc->verb);
-    RUN_ACTIV.verbname = str_ref(db->verb_names(vh));
+    RUN_ACTIV.verbname = db->verb_names(vh);
     RUN_ACTIV.debug = (db->verb_flags(vh) & VF_DEBUG);
     RUN_ACTIV.threaded = DEFAULT_THREAD_MODE;
     fill_in_rt_consts(env, prog->version);
@@ -3400,7 +3414,11 @@ do_input_task(Objid user, Parsed_Command * pc, Objid recv, const VerbRef& vh)
     set_rt_env_str(env, SLOT_VERB, str_ref(pc->verb));
     set_rt_env_var(env, SLOT_ARGS, var_ref(pc->args));
 
-    return do_task(prog, MAIN_VECTOR, nullptr, 1/*fg*/, 1/*traceback*/);
+    enum outcome ret = do_task(prog, MAIN_VECTOR, nullptr, 1/*fg*/, 1/*traceback*/);
+
+    free_program(prog);
+
+    return ret;
 }
 
 enum outcome

@@ -313,7 +313,7 @@ bf_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
     *s = '\0';
     r.v.list[2].v.str = str_dup(perms);
     r.v.list[3].type = TYPE_STR;
-    r.v.list[3].v.str = str_ref(db->verb_names(*h));
+    r.v.list[3].v.str = db->verb_names(*h);
 
     return make_var_pack(r);
 }
@@ -495,8 +495,9 @@ bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_PERM);
 
     code = new_list(0);
-    unparse_program(db->verb_program(*h), lister, &code, parens, indent,
-                    MAIN_VECTOR);
+    Program *prog = db->verb_program(*h);
+    unparse_program(prog, lister, &code, parens, indent, MAIN_VECTOR);
+    free_program(prog);
 
     return make_var_pack(code);
 }
@@ -541,7 +542,11 @@ bf_set_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
         else
         {
 #ifdef LOG_CODE_CHANGES
-            oklog("CODE_CHANGE: %s (#%" PRIdN ") set verb #%" PRIdN ":%s\n", db->object_name(progr), progr, obj.v.obj, db->verb_names(*h));
+            const char *name = db->object_name(progr);
+            const char *vnames = db->verb_names(*h);
+            oklog("CODE_CHANGE: %s (#%" PRIdN ") set verb #%" PRIdN ":%s\n", name, progr, obj.v.obj, vnames);
+            free_str(name);
+            free_str(vnames);
 #endif
             db->set_verb_program(*h, program);
         }
@@ -571,15 +576,15 @@ bf_respond_to(Var arglist, Byte next, void *data, Objid progr)
     Var r;
 
     if (h.has_value()) {
-        if (db->object_allows(object, progr, FLAG_READ)) {
-            r = new_list(2);
-            r.v.list[1] = var_ref(h->definer);
-            r.v.list[2].type = TYPE_STR;
-            r.v.list[2].v.str = str_ref(db->verb_names(*h));
-        }
-        else {
-            r = Var::new_int(1);
-        }
+	if (db->object_allows(object, progr, FLAG_READ)) {
+	    r = new_list(2);
+	    r.v.list[1] = var_ref(h->definer);
+	    r.v.list[2].type = TYPE_STR;
+	    r.v.list[2].v.str = db->verb_names(*h);
+	}
+	else {
+	    r = Var::new_int(1);
+	}
     }
     else {
         r = Var::new_int(0);
@@ -618,7 +623,9 @@ bf_eval(Var arglist, Byte next, void *data, Objid progr)
             Program *program = parse_list_as_program(arglist, &errors);
 
 #ifdef LOG_EVALS
-            oklog("CODE_EVAL: %s (#%" PRIdN ") evaluated: %s\n", db->object_name(progr), progr, arglist.v.list[1]);
+            const char *name = db->object_name(progr);
+            oklog("CODE_EVAL: %s (#%" PRIdN ") evaluated: %s\n", name, progr, arglist.v.list[1].v.str);
+            free_str(name);
 #endif
 
             free_var(arglist);
