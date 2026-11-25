@@ -19,6 +19,7 @@ ToastStunt is a network accessible, multi-user, programmable, interactive system
 ## Features
 
 - SQLite
+- MySQL / MariaDB client built-ins (optional; see [mysql.md](Features/mysql.md))
 - Perl Compatible Regular Expressions (PCRE)
 - [Argon2id Hashing](https://github.com/P-H-C/phc-winner-argon2)
 - 64-bit Integers (with the choice to fall back to 32-bit integers; $maxint and $minint set automatically)

@@ -8,6 +8,7 @@ project(ToastStunt VERSION ${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_RELEASE} 
 # Compile Options
 option(ONLY_32_BITS "Use 32-bit integers instead of 64-bit." OFF)
 option(USE_JEMALLOC "Use jemalloc (if available) for memory allocation." OFF)
+option(WITH_MYSQL "Build the mysql_*() built-ins if a MySQL/MariaDB client library is found." ON)
 
 # Fall back to 32-bit mode if the target doesn't support 64-bit
 if( CMAKE_SIZEOF_VOID_P EQUAL 4 )
@@ -171,6 +172,9 @@ find_package(CURL)
 find_package(ASPELL)
 find_package(SQLite3)
 find_package(OpenSSL)
+if(WITH_MYSQL)
+    find_package(MySQL)
+endif()
 
 if(USE_JEMALLOC)
     find_library(JEMALLOC_LIBRARY NAMES jemalloc)
@@ -263,7 +267,8 @@ set(src_CXXSRCS
     src/simplexnoise.cc
     src/argon2.cc
     src/spellcheck.cc
-    src/curl.cc)
+    src/curl.cc
+    src/moosql.cc)
 
 set(src_GRAMMAR
     ${BISON_MOOParser_OUTPUTS})
@@ -309,6 +314,11 @@ endif()
 if(SQLITE3_FOUND)
     include_directories(${SQLITE3_INCLUDE_DIR})
     target_link_libraries(moo ${SQLITE3_LIBRARIES})
+endif()
+
+if(MYSQL_FOUND)
+    include_directories(${MYSQL_INCLUDE_DIRS})
+    target_link_libraries(moo ${MYSQL_LIBRARIES})
 endif()
 
 if(OPENSSL_FOUND)
