@@ -308,6 +308,7 @@ FlatFileDatabase::create_object(Num new_objid, bool anonymous)
 
     o = priv_new_object(new_objid, anonymous);
     priv_init_object(o, anonymous);
+    note_changed(o, CH_ALL);
 
     return o->id;
 }
@@ -329,6 +330,8 @@ FlatFileDatabase::destroy_object(Objid oid)
             (o->parents.type == TYPE_LIST && o->parents.v.list[0].v.num != 0) ||
             o->children.v.list[0].v.num != 0)
         panic_moo("DB_DESTROY_OBJECT: Not a barren orphan!");
+
+    note_destroyed(o);
 
     free_var(o->parents);
     free_var(o->children);
@@ -439,6 +442,8 @@ FlatFileDatabase::make_anonymous(Objid oid, Objid last)
 {
     Object *o = objects[oid];
 
+    note_destroyed(o);	/* the numbered object goes away */
+
     objects[oid] = nullptr;
     set_last_used_objid(last);
 
@@ -463,6 +468,8 @@ FlatFileDatabase::destroy_anonymous_object(AnonObject *obj)
 {
     Object *o = obj;
     int i;
+
+    note_destroyed(o);
 
     free_str(o->name);
     o->name = nullptr;
@@ -718,6 +725,7 @@ FlatFileDatabase::renumber_object(Objid old)
                 }
             }
 
+            note_all_changed();
             return _new;
         }
     }
@@ -950,6 +958,7 @@ void
 FlatFileDatabase::priv_set_object_owner(Object *o, Objid owner)
 {
     o->owner = owner;
+    note_changed(o, CH_OBJECT);
 }
 
 Objid
@@ -976,6 +985,7 @@ FlatFileDatabase::priv_set_object_name(Object *o, const char *name)
     if (o->name)
         free_str(o->name);
     o->name = name;
+    note_changed(o, CH_OBJECT);
 }
 
 const char *
@@ -1150,24 +1160,32 @@ FlatFileDatabase::change_parents(Var obj, Var new_parents, Var anon_kids)
         Object *po;
 
         if (old_parents.type == TYPE_OBJ && old_parents.v.obj != NOTHING) {
-            if ((po = priv_find_object(old_parents.v.obj)) != nullptr)
+            if ((po = priv_find_object(old_parents.v.obj)) != nullptr) {
                 po->children = setremove(po->children, obj);
+                note_changed(po, CH_OBJECT);
+            }
         }
         else if (old_parents.type == TYPE_LIST) {
             FOR_EACH(parent, old_parents, i, c)
-                if ((po = priv_find_object(parent.v.obj)) != nullptr)
+                if ((po = priv_find_object(parent.v.obj)) != nullptr) {
                     po->children = setremove(po->children, obj);
+                    note_changed(po, CH_OBJECT);
+                }
         }
 
         /* add me/obj to my new parents' children */
         if (new_parents.type == TYPE_OBJ && new_parents.v.obj != NOTHING) {
-            if ((po = priv_find_object(new_parents.v.obj)) != nullptr)
+            if ((po = priv_find_object(new_parents.v.obj)) != nullptr) {
                 po->children = setadd(po->children, obj);
+                note_changed(po, CH_OBJECT);
+            }
         }
         else if (new_parents.type == TYPE_LIST) {
             FOR_EACH(parent, new_parents, i, c)
-                if ((po = priv_find_object(parent.v.obj)) != nullptr)
+                if ((po = priv_find_object(parent.v.obj)) != nullptr) {
                     po->children = setadd(po->children, obj);
+                    note_changed(po, CH_OBJECT);
+                }
         }
     } else if (obj.type == TYPE_ANON) {
         /* Update the anonymous object map. */
@@ -1186,6 +1204,7 @@ FlatFileDatabase::change_parents(Var obj, Var new_parents, Var anon_kids)
 
     free_var(o->parents);
     o->parents = var_dup(new_parents);
+    note_changed(o, CH_OBJECT);
 
 #ifdef USE_ANCESTOR_CACHE
     /* Invalidate the cache for all descendants of the object that is changing parents. */
@@ -1251,14 +1270,17 @@ FlatFileDatabase::change_location(Objid oid, Objid new_location, int position)
 
     Objid old_location = objects[oid]->location.v.obj;
 
-    if (valid(old_location))
+    if (valid(old_location)) {
         objects[old_location]->contents = setremove(objects[old_location]->contents, var_dup(me));
+        note_changed(objects[old_location], CH_OBJECT);
+    }
 
     if (valid(new_location)) {
         if (position <= 0)
             position = objects[new_location]->contents.v.list[0].v.num + 1;
 
         objects[new_location]->contents = listinsert(objects[new_location]->contents, me, position);
+        note_changed(objects[new_location], CH_OBJECT);
     }
 
     free_var(objects[oid]->location);
@@ -1275,7 +1297,7 @@ FlatFileDatabase::change_location(Objid oid, Objid new_location, int position)
 
         objects[oid]->last_move = last_move;
     }
-
+    note_changed(objects[oid], CH_OBJECT);	/* location and last_move */
 }
 
 int
@@ -1288,12 +1310,14 @@ void
 FlatFileDatabase::priv_set_object_flag(Object *o, db_object_flag f)
 {
     o->flags |= (1 << f);
+    note_changed(o, CH_OBJECT);
 }
 
 void
 FlatFileDatabase::priv_clear_object_flag(Object *o, db_object_flag f)
 {
     o->flags &= ~(1 << f);
+    note_changed(o, CH_OBJECT);
 }
 
 int
@@ -1421,20 +1445,26 @@ FlatFileDatabase::do_fixup_owners(Object *o, const Objid obj)
 {
     Pval *p;
 
-        if (!o)
-            return;
+    if (!o)
+        return;
 
-        if (o->owner == obj)
-            o->owner = NOTHING;
+    if (o->owner == obj) {
+        o->owner = NOTHING;
+        note_changed(o, CH_OBJECT);
+    }
 
-        for (int vi = 0; vi < o->nverbdefs; vi++)
-            if (o->verbdefs[vi].owner == obj)
-                o->verbdefs[vi].owner = NOTHING;
+    for (int vi = 0; vi < o->nverbdefs; vi++)
+        if (o->verbdefs[vi].owner == obj) {
+            o->verbdefs[vi].owner = NOTHING;
+            note_changed_verb(o, vi);
+        }
 
-        p = o->propval;
-        for (int i = 0, count = o->nval; i < count; i++)
-            if (p[i].owner == obj)
-                p[i].owner = NOTHING;
+    p = o->propval;
+    for (int i = 0, count = o->nval; i < count; i++)
+        if (p[i].owner == obj) {
+            p[i].owner = NOTHING;
+            note_changed_slot(o, i);
+        }
 }
 
 void

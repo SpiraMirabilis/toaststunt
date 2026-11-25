@@ -36,6 +36,26 @@ create_database(const char *backend)
     return nullptr;
 }
 
+const char *
+select_backend(const char *input_db, const char *dump_format)
+{
+    static const char magic[16] = "SQLite format 3";	/* NUL-terminated */
+    char header[sizeof(magic)];
+    FILE *f;
+    bool is_sqlite = false;
+
+    if (dump_format && !strcmp(dump_format, "sqlite"))
+	return "sqlite";
+
+    if (input_db && (f = fopen(input_db, "rb"))) {
+	is_sqlite = (fread(header, 1, sizeof(header), f) == sizeof(header)
+		     && !memcmp(header, magic, sizeof(magic)));
+	fclose(f);
+    }
+
+    return is_sqlite ? "sqlite" : "flatfile";
+}
+
 Var
 Database::verb_cache_stats(void)
 {

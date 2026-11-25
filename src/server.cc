@@ -869,12 +869,10 @@ main_loop(void)
             run_server_task(-1, Var::new_obj(SYSTEM_OBJECT), "checkpoint_started",
                             new_list(0), "", nullptr);
             network_process_io(0);
-#ifdef UNFORKED_CHECKPOINTS
-            call_checkpoint_notifier(db->flush(FLUSH_ALL_NOW));
-#else
-            if (!db->flush(FLUSH_ALL_NOW))
+            if (!db->checkpoints_fork())
+                call_checkpoint_notifier(db->flush(FLUSH_ALL_NOW));
+            else if (!db->flush(FLUSH_ALL_NOW))
                 call_checkpoint_notifier(0);
-#endif
             set_checkpoint_timer(0);
         }
 #ifndef UNFORKED_CHECKPOINTS
@@ -1959,8 +1957,10 @@ set_system_object_integer_limits()
 void
 print_usage()
 {
-    fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-J] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
-            this_program, db->usage_string());
+    fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-J|-S|-T] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
+            this_program,
+            /* -h is handled before the database backend is chosen */
+            db ? db->usage_string() : "input-db-file output-db-file");
     fprintf(stderr, "\nMETA OPTIONS\n");
     fprintf(stderr, "  %-20s %s\n", "-v, --version", "current version");
     fprintf(stderr, "  %-20s %s\n", "-h, --help", "show usage information and command-line options");
@@ -1970,7 +1970,11 @@ print_usage()
     fprintf(stderr, "\nDATABASE OPTIONS\n");
     fprintf(stderr, "  %-20s %s\n", "-m, --clear-move", "clear the `last_move' builtin property on all objects");
     fprintf(stderr, "  %-20s %s\n", "-w, --waif-type", "convert waifs from the specified type (check with typeof(waif) in your old MOO)");
-    fprintf(stderr, "  %-20s %s\n", "-J, --jsonl", "write the database in JSONL format (the input format is detected)");
+    fprintf(stderr, "  %-20s %s\n", "-J, --jsonl", "write the database in JSONL format");
+    fprintf(stderr, "  %-20s %s\n", "-S, --sqlite", "write the database in SQLite format");
+    fprintf(stderr, "  %-20s %s\n", "-T, --text", "write the database in text format");
+    fprintf(stderr, "  %-20s %s\n", "", "(the input format is detected; by default an SQLite database");
+    fprintf(stderr, "  %-20s %s\n", "", "is written as SQLite, anything else as text)");
     fprintf(stderr, "  %-20s %s\n", "-f, --start-script", "file to load and pass to `#0:do_start_script()'");
     fprintf(stderr, "  %-20s %s\n", "-c, --start-line", "line to pass to `#0:do_start_script()'");
     fprintf(stderr, "\nDIRECTORY OPTIONS\n");
@@ -2004,7 +2008,7 @@ main(int argc, char **argv)
     const char *script_line = nullptr;
     int script_file_first = 0;
     int emergency = 0;
-    bool dump_jsonl = false;
+    const char *dump_format = nullptr;
     Var desc = Var::new_int(0);
 
 #ifdef USE_TLS
@@ -2042,6 +2046,8 @@ main(int argc, char **argv)
         {"waif-type",       required_argument,  nullptr,            'w'},
         {"clear-move",      no_argument,        nullptr,            'm'},
         {"jsonl",           no_argument,        nullptr,            'J'},
+        {"sqlite",          no_argument,        nullptr,            'S'},
+        {"text",            no_argument,        nullptr,            'T'},
         {"outbound",        no_argument,        nullptr,            'o'},
         {"no-outbound",     no_argument,        nullptr,            'O'},
         {"no-ipv6",         no_argument,        nullptr,            '3'},
@@ -2057,7 +2063,7 @@ main(int argc, char **argv)
         {nullptr,           0,                  nullptr,              0}
     };
 
-    while ((c = getopt_long(argc, argv, "vel:f:c:w:mJoOt:4:6:p:r:k:i:x:h", long_options, &option_index)) != -1)
+    while ((c = getopt_long(argc, argv, "vel:f:c:w:mJSToOt:4:6:p:r:k:i:x:h", long_options, &option_index)) != -1)
     {
         switch (c)
         {
@@ -2104,7 +2110,15 @@ main(int argc, char **argv)
                 break;
 
             case 'J':                   /* --jsonl; write the database in JSONL format */
-                dump_jsonl = true;
+                dump_format = "jsonl";
+                break;
+
+            case 'S':                   /* --sqlite; write the database as SQLite */
+                dump_format = "sqlite";
+                break;
+
+            case 'T':                   /* --text; write the database in text format */
+                dump_format = "text";
                 break;
 
             case 'o':                   /* --outbound; enable outbound network connections */
@@ -2233,7 +2247,16 @@ main(int argc, char **argv)
 
     build_prep_table();
 
-    db = create_database("flatfile");
+    {
+	const char *backend = select_backend(argc > 0 ? argv[0] : nullptr,
+					     dump_format);
+
+	if (!(db = create_database(backend))) {
+	    fprintf(stderr, "This server was built without the %s database backend.\n",
+		    backend);
+	    exit(1);
+	}
+    }
     {
 	RuntimeState state;
 
@@ -2245,8 +2268,9 @@ main(int argc, char **argv)
 	state.read_connections = read_active_connections;
 	db->set_runtime_state(state);
     }
-    if (dump_jsonl && !db->set_dump_format("jsonl")) {
-	fprintf(stderr, "This database backend cannot write JSONL dumps.\n");
+    if (dump_format && !db->set_dump_format(dump_format)) {
+	fprintf(stderr, "This database backend cannot write %s databases.\n",
+		dump_format);
 	exit(1);
     }
 

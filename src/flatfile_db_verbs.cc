@@ -119,6 +119,7 @@ FlatFileDatabase::add_verb(Var obj, const char *vnames, Objid owner, unsigned fl
     newv->perms = flags | (dobj << DOBJSHIFT) | (iobj << IOBJSHIFT);
     newv->prep = prep;
     newv->program = 0;
+    note_changed(o, CH_VERBS);
 
     return o->nverbdefs;
 }
@@ -175,6 +176,7 @@ FlatFileDatabase::delete_verb(const VerbRef& vr)
 	myfree(o->verbdefs, M_VERBDEF);
 	o->verbdefs = 0;
     }
+    note_changed(o, CH_VERBS);
 }
 
 std::optional<VerbRef>
@@ -558,6 +560,7 @@ FlatFileDatabase::set_verb_names(const VerbRef& vr, const char *names)
     if (v->name)
 	free_str(v->name);
     v->name = names;
+    note_changed_verb(priv_dereference(vr.definer), vr.index);
 }
 
 Objid
@@ -570,6 +573,7 @@ void
 FlatFileDatabase::set_verb_owner(const VerbRef& vr, Objid owner)
 {
     verbdef_of(vr, "DB_SET_VERB_OWNER")->owner = owner;
+    note_changed_verb(priv_dereference(vr.definer), vr.index);
 }
 
 unsigned
@@ -587,6 +591,7 @@ FlatFileDatabase::set_verb_flags(const VerbRef& vr, unsigned flags)
 
     v->perms &= ~PERMMASK;
     v->perms |= flags;
+    note_changed_verb(priv_dereference(vr.definer), vr.index);
 }
 
 Program *
@@ -605,6 +610,7 @@ FlatFileDatabase::set_verb_program(const VerbRef& vr, Program * program)
     if (v->program)
 	free_program(v->program);
     v->program = program;
+    note_changed_verb(priv_dereference(vr.definer), vr.index);
 }
 
 void
@@ -630,6 +636,7 @@ FlatFileDatabase::set_verb_arg_specs(const VerbRef& vr,
 		| (dobj << DOBJSHIFT)
 		| (iobj << IOBJSHIFT));
     v->prep = prep;
+    note_changed_verb(priv_dereference(vr.definer), vr.index);
 }
 
 int

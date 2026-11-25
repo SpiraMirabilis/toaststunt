@@ -154,6 +154,7 @@ FlatFileDatabase::insert_prop2(Var obj, int pos, Pval pval)
     if (o->propval)
         myfree(o->propval, M_PVAL);
     o->propval = new_propval;
+    note_changed(o, CH_PROPVALS);
 }
 
 void
@@ -227,6 +228,7 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
             myfree(old_props, M_PROPDEF);
     }
     o->propdefs.l[o->propdefs.cur_length++] = priv_new_propdef(pname);
+    note_changed(o, CH_PROPDEFS);
 
     pval.var = value;
     pval.owner = owner;
@@ -288,6 +290,7 @@ FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
 	    free_str(props->l[i].name);
 	    props->l[i].name = str_ref(_new);
 	    props->l[i].hash = str_hash(_new);
+	    note_changed(o, CH_PROPDEFS);
 
 	    return 1;
 	}
@@ -322,6 +325,7 @@ FlatFileDatabase::remove_prop2(Var obj, int pos)
     if (o->propval)
         myfree(o->propval, M_PVAL);
     o->propval = new_propval;
+    note_changed(o, CH_PROPVALS);
 }
 
 void
@@ -400,7 +404,8 @@ FlatFileDatabase::delete_propdef(Var obj, const char *pname)
                 for (j = i + 1; j < count; j++)
                     props->l[j - 1] = props->l[j];
 
-            props->cur_length--;
+	    props->cur_length--;
+	    note_changed(o, CH_PROPDEFS);
 
             /* anonymous objects can't have children */
             if (TYPE_OBJ == obj.type)
@@ -656,8 +661,9 @@ FlatFileDatabase::set_property_value(const PropRef& h, Var value)
     if (!h.built_in) {
 	Pval *prop = pval_of(h, "DB_SET_PROPERTY_VALUE");
 
-        free_var(prop->var);
-        prop->var = value;
+	free_var(prop->var);
+	prop->var = value;
+	note_changed_slot(priv_dereference(h.target), h.slot);
     } else {
 	Object *o = priv_dereference(h.target);
 	db_object_flag flag;
@@ -730,7 +736,8 @@ FlatFileDatabase::set_property_owner(const PropRef& h, Objid oid)
     else {
 	Pval *prop = pval_of(h, __func__);
 
-        prop->owner = oid;
+	prop->owner = oid;
+	note_changed_slot(priv_dereference(h.target), h.slot);
     }
 }
 
@@ -755,7 +762,8 @@ FlatFileDatabase::set_property_flags(const PropRef& h, unsigned flags)
     else {
 	Pval *prop = pval_of(h, __func__);
 
-        prop->perms = flags;
+	prop->perms = flags;
+	note_changed_slot(priv_dereference(h.target), h.slot);
     }
 }
 
@@ -1059,6 +1067,7 @@ FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancest
     }
     me->propval = new_propval;
     me->nval = new_count;
+    note_changed(me, CH_PROPVALS);
 
     myfree(old_offsets, M_INT);
     myfree(new_offsets, M_INT);
