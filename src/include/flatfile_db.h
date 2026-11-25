@@ -1,0 +1,390 @@
+/******************************************************************************
+  Copyright (c) 1995, 1996 Xerox Corporation.  All rights reserved.
+  Portions of this code were written by Stephen White, aka ghond.
+  Use and copying of this software and preparation of derivative works based
+  upon this software are permitted.  Any distribution of this software or
+  derivative works must comply with all applicable United States export
+  control laws.  This software is made available AS IS, and Xerox Corporation
+  makes no warranty about the software, its performance or its conformity to
+  any specification.  Any person obtaining a copy of this software is requested
+  to send their name and post office or electronic mail address to:
+    Pavel Curtis
+    Xerox PARC
+    3333 Coyote Hill Rd.
+    Palo Alto, CA 94304
+    Pavel@Xerox.Com
+ *****************************************************************************/
+
+/*****************************************************************************
+ * The flat-file database backend.
+ *
+ * The whole object graph lives in memory.  It is loaded from a textual DB
+ * file at start-up and written back out (by a forked child, for
+ * checkpoints) as a complete textual dump.
+ *
+ * This header is private to the flatfile_db_*.cc files.
+ *****************************************************************************/
+
+#ifndef FlatFileDatabase_h
+#define FlatFileDatabase_h 1
+
+#include <stdio.h>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "config.h"
+#include "options.h"
+#include "database.h"
+#include "program.h"
+#include "structures.h"
+
+typedef struct Verbdef Verbdef;
+
+struct Verbdef {
+    const char *name;
+    Program *program;
+    Objid owner;
+    short perms;
+    short prep;
+    Verbdef *next;
+};
+
+typedef struct Proplist Proplist;
+typedef struct Propdef Propdef;
+
+struct Propdef {
+    const char *name;
+    int hash;
+};
+
+struct Proplist {
+    int max_length;
+    int cur_length;
+    Propdef *l;
+};
+
+typedef struct Pval {
+    Var var;
+    Objid owner;
+    short perms;
+} Pval;
+
+typedef struct Object {
+    Var location;
+    Var last_move;
+    Var contents;
+    Var parents;
+    Var children;
+    Proplist propdefs;
+    Objid id;
+    Objid owner;
+    const char *name;
+    Pval *propval;
+    Verbdef *verbdefs;
+    void *waif_propdefs;	/* see waif.cc */
+    int flags; /* see database.h for `flags' values */
+    unsigned int nval; // number of propdefs
+} Object;
+
+/*
+ * `parents' can be #-1 (NOTHING), a valid object number, or a list of
+ * valid object numbers.  `location' can be #-1 or a valid object
+ * number.  `children' and `contents' must be a list of valid object
+ * numbers.
+ */
+
+/* The callable verb cache is always enabled. */
+#define VERB_CACHE 1
+
+/* Format version 4 objects, used only while loading old databases. */
+typedef struct Object4 {
+    Objid id;
+    Objid owner;
+    Objid location;
+    Objid contents;
+    Objid next;
+    Objid parent;
+    Objid child;
+    Objid sibling;
+    const char *name;
+    int flags;
+    Verbdef *verbdefs;
+    Proplist propdefs;
+    Pval *propval;
+} Object4;
+
+class FlatFileDatabase : public Database
+{
+public:
+    FlatFileDatabase() {}
+    virtual ~FlatFileDatabase() {}
+
+    const char *usage_string(void) override;
+    int initialize(int *pargc, char ***pargv) override;
+    int load(void) override;
+    int flush(enum db_flush_type type) override;
+    Num disk_size(void) override;
+    void shutdown(void) override;
+    void clear_ancestor_cache(void) override;
+#ifndef NDEBUG
+    Var anon_debug(Var options, Var arguments) override;
+#endif
+    int valid(Objid oid) override;
+    int is_valid(Var obj) override;
+    Objid create_object(Num new_objid, bool anonymous) override;
+    Var new_anonymous_ref(Objid oid) override;
+    void abandon_anonymous_object(Objid oid) override;
+    Objid last_used_objid(void) override;
+    void reset_last_used_objid(void) override;
+    void set_last_used_objid(Objid oid) override;
+    void destroy_object(Objid oid) override;
+    void destroy_anonymous_object(void *obj) override;
+    Object *make_anonymous(Objid oid, Objid last) override;
+    Objid renumber_object(Objid old) override;
+    int object_bytes(Var obj) override;
+    Objid object_owner2(Var obj) override;
+    Var object_parents2(Var obj) override;
+    Var object_children2(Var obj) override;
+    Objid object_owner(Objid oid) override;
+    void set_object_owner(Objid oid, Objid owner) override;
+    const char *object_name(Objid oid) override;
+    void set_object_name(Objid oid, const char *name) override;
+    Var object_parents(Objid oid) override;
+    Var object_children(Objid oid) override;
+    int next_child(Objid oid, Var *ret) override;
+    int change_parents(Var obj, Var new_parents, Var anon_kids) override;
+    Objid object_location(Objid oid) override;
+    int count_contents(Objid oid) override;
+    int for_all_contents(Objid oid, int (*func) (void *, Objid), void *data) override;
+    void change_location(Objid oid, Objid new_location, int position) override;
+    int object_has_flag2(Var obj, db_object_flag f) override;
+    void set_object_flag2(Var obj, db_object_flag f) override;
+    void clear_object_flag2(Var obj, db_object_flag f) override;
+    int object_has_flag(Objid oid, db_object_flag f) override;
+    void set_object_flag(Objid oid, db_object_flag f) override;
+    void clear_object_flag(Objid oid, db_object_flag f) override;
+    int object_allows(Var obj, Objid progr, db_object_flag f) override;
+    int is_wizard(Objid oid) override;
+    int is_programmer(Objid oid) override;
+    int is_user(Objid oid) override;
+    Var all_users(void) override;
+    int object_isa(Var object, Var parent) override;
+    void *waif_propdefs(Objid oid) override;
+    void set_waif_propdefs(Objid oid, void *wpd) override;
+    int add_propdef(Var obj, const char *pname, Var value, Objid owner, unsigned flags) override;
+    int rename_propdef(Var obj, const char *old, const char *_new) override;
+    int delete_propdef(Var obj, const char *pname) override;
+    int count_propdefs(Var obj) override;
+    int for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data) override;
+    int for_all_propvals(Var obj, int (*func) (void *, Var), void *data) override;
+    db_prop_handle find_property(Var obj, const char *name, Var *value) override;
+    Var property_value(db_prop_handle h) override;
+    void set_property_value(db_prop_handle h, Var value) override;
+    Objid property_owner(db_prop_handle h) override;
+    void set_property_owner(db_prop_handle h, Objid oid) override;
+    unsigned property_flags(db_prop_handle h) override;
+    void set_property_flags(db_prop_handle h, unsigned flags) override;
+    int property_allows(db_prop_handle h, Objid progr, db_prop_flag flag) override;
+    int is_property_defined_on(db_prop_handle h, Var obj) override;
+    int is_property_built_in(db_prop_handle h) override;
+    int add_verb(Var obj, const char *vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
+    int count_verbs(Var obj) override;
+    int for_all_verbs(Var obj, int (*func) (void *data, const char *vname), void *data) override;
+    db_verb_handle find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
+    db_verb_handle find_callable_verb(Var recv, const char *verb) override;
+    db_verb_handle find_defined_verb(Var obj, const char *vname, int allow_numbers) override;
+    db_verb_handle find_indexed_verb(Var obj, unsigned index) override;
+    Var verb_definer(db_verb_handle vh) override;
+    const char *verb_names(db_verb_handle vh) override;
+    void set_verb_names(db_verb_handle vh, const char *names) override;
+    Objid verb_owner(db_verb_handle vh) override;
+    void set_verb_owner(db_verb_handle vh, Objid owner) override;
+    unsigned verb_flags(db_verb_handle vh) override;
+    void set_verb_flags(db_verb_handle vh, unsigned flags) override;
+    Program *verb_program(db_verb_handle vh) override;
+    void set_verb_program(db_verb_handle vh, Program * program) override;
+    void verb_arg_specs(db_verb_handle vh, db_arg_spec * dobj, db_prep_spec * prep, db_arg_spec * iobj) override;
+    void set_verb_arg_specs(db_verb_handle vh, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
+    int verb_allows(db_verb_handle h, Objid progr, db_verb_flag flag) override;
+    void delete_verb(db_verb_handle vh) override;
+    void fixup_owners(Objid obj) override;
+
+    Var read_anonymous(DbReader& reader) override;
+    void write_anonymous(DbWriter& writer, Var v) override;
+    Var verb_cache_stats(void) override;
+    void log_cache_stats(void) override;
+    Var ancestors(Var, bool) override;
+    Var descendants(Var, bool) override;
+    Var all_locations(Var, bool) override;
+    Var all_contents(Var, bool) override;
+
+private:
+    FlatFileDatabase(const FlatFileDatabase&);
+    FlatFileDatabase& operator=(const FlatFileDatabase&);
+
+    /* Non-null db_verb_handles point to these. */
+    struct handle {
+	Object *definer;
+	Verbdef *verbdef;
+    };
+
+    struct vc_entry {
+	unsigned int hash;
+	Object *object;
+	char *verbname;
+	handle h;
+	vc_entry *next;
+    };
+
+    struct verbdef_definer_data {
+	Object *o;
+	Verbdef *v;
+    };
+
+    enum Dump_Reason {
+	DUMP_SHUTDOWN, DUMP_CHECKPOINT, DUMP_PANIC
+    };
+
+    /* objects (flatfile_db_objects.cc) */
+    Object *priv_find_object(Objid oid);
+    void extend(unsigned int new_objects);
+    void ensure_new_object(void);
+    void priv_after_load(void);
+    void priv_remove_anon(Objid parent, Object *obj);
+    void priv_add_anon(Objid parent, Object *obj);
+    void priv_append_anon_list(Objid root, Var *ret, std::unordered_set<Object*> *seen);
+    void priv_destroy_anon_map(void);
+    Object *priv_new_object(Num new_objid, bool anonymous = false);
+    Object *priv_new_anonymous_object(void);
+    void priv_new_recycled_object(void);
+    void priv_init_object(Object *o, bool anonymous = false);
+    int parents_ok(Object *o);
+    int anon_valid(Object *o);
+    Objid priv_object_owner(Object *o);
+    void priv_set_object_owner(Object *o, Objid owner);
+    const char *priv_object_name(Object *o);
+    void priv_set_object_name(Object *o, const char *name);
+    Var priv_object_parents(Object *o);
+    Var priv_object_children(Object *o);
+    int check_for_duplicates(Var list);
+    int check_children_of_object(Var obj, Var anon_kids);
+    Var priv_object_location(Object *o);
+    Var priv_object_last_move(Object *o);
+    Var priv_object_contents(Object *o);
+    int priv_object_has_flag(Object *o, db_object_flag f);
+    void priv_set_object_flag(Object *o, db_object_flag f);
+    void priv_clear_object_flag(Object *o, db_object_flag f);
+    void priv_set_all_users(Var v);
+    void do_fixup_owners(Object *o, const Objid obj);
+    int db1_count_descendants(Object *o);
+    void db2_add_descendants(Object *o, Var *plist, int *px);
+    int db1_count_all_locations(Object *o);
+    void db2_add_all_locations(Object *o, Var *plist, int *px);
+    int db1_count_all_contents(Object *o);
+    void db2_add_all_contents(Object *o, Var *plist, int *px);
+#ifdef USE_ANCESTOR_CACHE
+    int db1_count_find_ancestors(Object *o);
+    void db2_add_find_ancestors(Object *o, Var *plist, int *px);
+    Var find_ancestors(Var obj, bool full);
+#else
+    int db1_count_ancestors(Object *o);
+    void db2_add_ancestors(Object *o, Var *plist, int *px);
+#endif
+    Object *priv_dereference(Var v) {
+	return (TYPE_OBJ == v.type) ? priv_find_object(v.v.obj) : v.v.anon;
+    }
+
+    /* properties (flatfile_db_properties.cc) */
+    Propdef priv_new_propdef(const char *name);
+    int properties_offset(Var target, Var _this);
+    int property_defined_at(const char *pname, int phash, Object *o);
+    int property_defined_at_or_below(const char *pname, int phash, Object *o,
+				     std::unordered_set<Object *> *seen);
+    int property_defined_at_or_below(const char *pname, int phash, Object *o);
+    void insert_prop2(Var obj, int pos, Pval pval);
+    void insert_prop(Objid oid, int pos, Pval pval);
+    void insert_prop_recursively(Objid root, int prop_pos, Pval pv);
+    void rename_waif_prop_recursively(Var root, const char *old, const char *_new);
+    void remove_prop2(Var obj, int pos);
+    void remove_prop(Objid oid, int pos);
+    void remove_prop_recursively(Objid root, int prop_pos);
+    void get_bi_value(db_prop_handle h, Var * value);
+    int priv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids);
+    void relayout_properties(Var obj, Var old_ancestors, Var new_ancestors);
+    void *priv_snapshot_ancestry(Var obj, Var anon_kids);
+    void free_ancestry_snapshot(void *snapshot);
+    void priv_fix_properties_after_chparent(void *snapshot);
+
+    /* verbs and verb cache (flatfile_db_verbs.cc) */
+    Verbdef *find_verbdef_by_name(Object * o, const char *vname, int check_x_bit);
+    void priv_affected_callable_verb_lookup(void);
+    void make_vc_table(int size);
+    struct verbdef_definer_data find_callable_verbdef(Object *start, const char *verb);
+
+    /* loading and dumping (flatfile_db_dump.cc) */
+    void dbv4_ensure_new_object(void);
+    Object4 *dbv4_new_object(void);
+    void dbv4_new_recycled_object(void);
+    Object4 *dbv4_find_object(Objid oid);
+    int dbv4_valid(Objid oid);
+    Objid dbv4_last_used_objid(void);
+    int dbv4_count_properties(Objid oid);
+    void read_verbdef(DbReader& r, Verbdef * v);
+    void write_verbdef(DbWriter& w, Verbdef * v);
+    Propdef read_propdef(DbReader& r);
+    void write_propdef(DbWriter& w, Propdef * p);
+    void read_propval(DbReader& r, Pval * p);
+    void write_propval(DbWriter& w, Pval * p);
+    int v4_read_object(DbReader& r);
+    int ng_read_object(DbReader& r, int anonymous);
+    void ng_write_object(DbWriter& w, Objid oid);
+    int v4_validate_hierarchies(void);
+    int ng_validate_hierarchies(void);
+    int v4_upgrade_objects(void);
+    int read_db_file(DbReader& r);
+    int write_db_file(DbWriter& w, const char *reason);
+    int dump_database(Dump_Reason reason);
+
+    /* The object table.  Anonymous objects occupy slots past
+     * `num_objects' while a dump is being written or read.
+     */
+    Object **objects = nullptr;
+    Num num_objects = 0;
+    Num max_objects = 0;
+
+    /* Anonymous objects, by the permanent object(s) they descend from. */
+    std::unordered_map<Objid, std::unordered_set<Object*>> anonymous_objects;
+
+    /* Ancestor lists, by object number (see USE_ANCESTOR_CACHE). */
+    std::unordered_map<Num, Var> ancestor_cache;
+
+    Var all_users_list;
+
+    /* Used in graph traversals. */
+    unsigned char *bit_array = nullptr;
+    size_t array_size = 0;
+
+    /* Callable verb cache.  It must be flushed (by calling
+     * priv_affected_callable_verb_lookup()) whenever anything is
+     * modified that could influence callable verb lookup.
+     */
+    vc_entry **vc_table = nullptr;
+    int vc_size = 0;
+    int verb_generation = 0;
+    int verbcache_hit = 0;
+    int verbcache_neg_hit = 0;
+    int verbcache_miss = 0;
+
+    /* DB files. */
+    char *input_db_name = nullptr;
+    char *dump_db_name = nullptr;
+    FILE *input_db = nullptr;
+    int dump_generation = 0;
+
+    /* Format version 4 load state. */
+    Object4 **v4_objects = nullptr;
+    Num v4_num_objects = 0;
+    Num v4_max_objects = 0;
+};
+
+#endif				/* !FlatFileDatabase_h */

@@ -35,12 +35,15 @@ extern std::unordered_map<Waif *, bool> destroyed_waifs;
 #define WAIF_INDEXSET_VERB ":_set_index"
 #endif /* WAIF_DICT */
 
-#include "db_private.h"
+typedef struct WaifPropdef {
+	const char	*name;
+	int		hash;
+} WaifPropdef;
 
 typedef struct WaifPropdefs {
 	int		refcount;
 	int		length;
-	struct Propdef	defs[1];
+	WaifPropdef	defs[1];
 } WaifPropdefs;
 
 extern void free_waif(Waif *);
@@ -58,6 +61,8 @@ class DbWriter;
 extern void write_waif(DbWriter&, Var);
 extern Var read_waif(DbReader&);
 extern void free_waif_propdefs(WaifPropdefs *);
-extern void waif_rename_propdef(Object *, const char *, const char *);
+extern void *waif_rename_propdef(void *, const char *, const char *);
+				/* Returns the propdefs to keep in place of
+				 * the first argument. */
 
 #endif /* WAIF_h */

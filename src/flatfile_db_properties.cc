@@ -25,8 +25,7 @@
 
 #include "collection.h"
 #include "config.h"
-#include "db.h"
-#include "db_private.h"
+#include "flatfile_db.h"
 #include "list.h"
 #include "server.h"
 #include "storage.h"
@@ -35,7 +34,7 @@
 #include "log.h"
 
 Propdef
-dbpriv_new_propdef(const char *name)
+FlatFileDatabase::priv_new_propdef(const char *name)
 {
     Propdef newprop;
 
@@ -48,19 +47,19 @@ dbpriv_new_propdef(const char *name)
  * Finds the offset of the properties defined on `target' in `this'.
  * Returns -1 if `target' is not an ancestor of `this'.
  */
-static int
-properties_offset(Var target, Var _this)
+int
+FlatFileDatabase::properties_offset(Var target, Var _this)
 {
     Var ancestor, ancestors;
     int i, c, offset = 0;
     Object *o;
 
-    ancestors = db_ancestors(_this, true);
+    ancestors = this->ancestors(_this, true);
 
     FOR_EACH(ancestor, ancestors, i, c) {
         if (equality(target, ancestor, 0))
             break;
-        o = dbpriv_dereference(ancestor);
+        o = priv_dereference(ancestor);
         offset += o->propdefs.cur_length;
     }
 
@@ -72,8 +71,8 @@ properties_offset(Var target, Var _this)
 /*
  * Returns true iff `o' defines a property named `pname'.
  */
-static int
-property_defined_at(const char *pname, int phash, Object *o)
+int
+FlatFileDatabase::property_defined_at(const char *pname, int phash, Object *o)
 {
     Proplist *props = &(o->propdefs);
     int length = props->cur_length;
@@ -91,8 +90,8 @@ property_defined_at(const char *pname, int phash, Object *o)
  * Return true iff some descendant of `o' defines a property named
  * `pname'.
  */
-static int
-property_defined_at_or_below(const char *pname, int phash, Object *o,
+int
+FlatFileDatabase::property_defined_at_or_below(const char *pname, int phash, Object *o,
                              std::unordered_set<Object *> *seen)
 {
     /* A descendant reachable along several paths must only be searched
@@ -111,7 +110,7 @@ property_defined_at_or_below(const char *pname, int phash, Object *o,
 
     Var children = o->children;
     for (i = 1; i <= children.v.list[0].v.num; i++) {
-        Object *child = dbpriv_dereference(children.v.list[i]);
+        Object *child = priv_dereference(children.v.list[i]);
         if (property_defined_at_or_below(pname, phash, child, seen))
             return 1;
     }
@@ -119,18 +118,18 @@ property_defined_at_or_below(const char *pname, int phash, Object *o,
     return 0;
 }
 
-static int
-property_defined_at_or_below(const char *pname, int phash, Object *o)
+int
+FlatFileDatabase::property_defined_at_or_below(const char *pname, int phash, Object *o)
 {
     std::unordered_set<Object *> seen;
 
     return property_defined_at_or_below(pname, phash, o, &seen);
 }
 
-static void
-insert_prop2(Var obj, int pos, Pval pval)
+void
+FlatFileDatabase::insert_prop2(Var obj, int pos, Pval pval)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Pval *new_propval;
     int i, nprops;
 
@@ -156,28 +155,28 @@ insert_prop2(Var obj, int pos, Pval pval)
     o->propval = new_propval;
 }
 
-static void
-insert_prop(Objid oid, int pos, Pval pval)
+void
+FlatFileDatabase::insert_prop(Objid oid, int pos, Pval pval)
 {
     insert_prop2(Var::new_obj(oid), pos, pval);
 }
 
-static void
-insert_prop_recursively(Objid root, int prop_pos, Pval pv)
+void
+FlatFileDatabase::insert_prop_recursively(Objid root, int prop_pos, Pval pv)
 {
     insert_prop(root, prop_pos, pv);
 
     pv.var.type = TYPE_CLEAR;   /* do after initial insert_prop so only
                    children will be TYPE_CLEAR */
 
-    Var descendant, descendants = db_descendants(Var::new_obj(root), false);
+    Var descendant, descendants = this->descendants(Var::new_obj(root), false);
     int i, c, offset = 0;
 
     Num perm_count = listlength(descendants);
     std::unordered_set<Object*> seen;
-    dbpriv_append_anon_list(root, &descendants, &seen);
+    priv_append_anon_list(root, &descendants, &seen);
     for (i = 1; i <= perm_count; i++)
-        dbpriv_append_anon_list(descendants.v.list[i].v.obj, &descendants, &seen);
+        priv_append_anon_list(descendants.v.list[i].v.obj, &descendants, &seen);
 
     int num_descendants = listlength(descendants);
     int *offsets = (int *)mymalloc(num_descendants * sizeof(int), M_INT);
@@ -200,7 +199,7 @@ insert_prop_recursively(Objid root, int prop_pos, Pval pv)
 }
 
 int
-db_add_propdef(Var obj, const char *pname, Var value, Objid owner,
+FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner,
                unsigned flags)
 {
     Object *o;
@@ -208,9 +207,9 @@ db_add_propdef(Var obj, const char *pname, Var value, Objid owner,
     int i;
     db_prop_handle h;
 
-    o = dbpriv_dereference(obj);
+    o = priv_dereference(obj);
 
-    h = db_find_property(obj, pname, nullptr);
+    h = find_property(obj, pname, nullptr);
 
     if (h.ptr || property_defined_at_or_below(pname, str_hash(pname), o))
         return 0;
@@ -228,7 +227,7 @@ db_add_propdef(Var obj, const char *pname, Var value, Objid owner,
         if (old_props)
             myfree(old_props, M_PROPDEF);
     }
-    o->propdefs.l[o->propdefs.cur_length++] = dbpriv_new_propdef(pname);
+    o->propdefs.l[o->propdefs.cur_length++] = priv_new_propdef(pname);
 
     pval.var = value;
     pval.owner = owner;
@@ -244,33 +243,33 @@ db_add_propdef(Var obj, const char *pname, Var value, Objid owner,
 }
 
 
-static void
-rename_waif_prop_recursively(Var root, const char *old, const char *_new)
+void
+FlatFileDatabase::rename_waif_prop_recursively(Var root, const char *old, const char *_new)
 {
-    Object *o = dbpriv_dereference(root);
+    Object *o = priv_dereference(root);
 
     if (o && o->waif_propdefs)
-        waif_rename_propdef(o, old, _new);
+        o->waif_propdefs = waif_rename_propdef(o->waif_propdefs, old, _new);
 
-    /* db_descendants() already returns the whole transitive set, so walk it
+    /* descendants() already returns the whole transitive set, so walk it
      * once.  Recursing into each descendant recomputed the same closure over
      * and over, which blew up on any deep or wide hierarchy. */
-    Var descendant, descendants = db_descendants(root, false);
+    Var descendant, descendants = this->descendants(root, false);
     int i, c = 0;
 
     FOR_EACH(descendant, descendants, i, c) {
-        Object *d = dbpriv_dereference(descendant);
+        Object *d = priv_dereference(descendant);
         if (d && d->waif_propdefs)
-            waif_rename_propdef(d, old, _new);
+            d->waif_propdefs = waif_rename_propdef(d->waif_propdefs, old, _new);
     }
 
     free_var(descendants);
 }
 
 int
-db_rename_propdef(Var obj, const char *old, const char *_new)
+FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Proplist *props = &(o->propdefs);
     int hash = str_hash(old);
     int count = props->cur_length;
@@ -283,7 +282,7 @@ db_rename_propdef(Var obj, const char *old, const char *_new)
         p = props->l[i];
         if (p.hash == hash && !strcasecmp(p.name, old)) {
             if (strcasecmp(old, _new) != 0) {   /* not changing just the case */
-                h = db_find_property(obj, _new, nullptr);
+                h = find_property(obj, _new, nullptr);
                 if (h.ptr || property_defined_at_or_below(_new, str_hash(_new), o))
                     return 0;
             }
@@ -299,10 +298,10 @@ db_rename_propdef(Var obj, const char *old, const char *_new)
     return 0;
 }
 
-static void
-remove_prop2(Var obj, int pos)
+void
+FlatFileDatabase::remove_prop2(Var obj, int pos)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Pval *new_propval;
     int i, nprops;
 
@@ -327,25 +326,25 @@ remove_prop2(Var obj, int pos)
     o->propval = new_propval;
 }
 
-static void
-remove_prop(Objid oid, int pos)
+void
+FlatFileDatabase::remove_prop(Objid oid, int pos)
 {
     remove_prop2(Var::new_obj(oid), pos);
 }
 
-static void
-remove_prop_recursively(Objid root, int prop_pos)
+void
+FlatFileDatabase::remove_prop_recursively(Objid root, int prop_pos)
 {
     remove_prop(root, prop_pos);
 
-    Var descendant, descendants = db_descendants(Var::new_obj(root), false);
+    Var descendant, descendants = this->descendants(Var::new_obj(root), false);
     int i, c, offset = 0;
 
     Num perm_count = listlength(descendants);
     std::unordered_set<Object*> seen;
-    dbpriv_append_anon_list(root, &descendants, &seen);
+    priv_append_anon_list(root, &descendants, &seen);
     for (i = 1; i <= perm_count; i++)
-        dbpriv_append_anon_list(descendants.v.list[i].v.obj, &descendants, &seen);
+        priv_append_anon_list(descendants.v.list[i].v.obj, &descendants, &seen);
 
     int num_descendants = listlength(descendants);
     int *offsets = (int *)mymalloc(num_descendants * sizeof(int), M_INT);
@@ -368,9 +367,9 @@ remove_prop_recursively(Objid root, int prop_pos)
 }
 
 int
-db_delete_propdef(Var obj, const char *pname)
+FlatFileDatabase::delete_propdef(Var obj, const char *pname)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Proplist *props = &(o->propdefs);
     int hash = str_hash(pname);
     int count = props->cur_length;
@@ -419,16 +418,16 @@ db_delete_propdef(Var obj, const char *pname)
 }
 
 int
-db_count_propdefs(Var obj)
+FlatFileDatabase::count_propdefs(Var obj)
 {
-    return dbpriv_dereference(obj)->propdefs.cur_length;
+    return priv_dereference(obj)->propdefs.cur_length;
 }
 
 int
-db_for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data)
+FlatFileDatabase::for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data)
 {
     int i;
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     int len = o->propdefs.cur_length;
 
     for (i = 0; i < len; i++)
@@ -439,10 +438,10 @@ db_for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data)
 }
 
 int
-db_for_all_propvals(Var obj, int (*func) (void *, Var), void *data)
+FlatFileDatabase::for_all_propvals(Var obj, int (*func) (void *, Var), void *data)
 {
     int i;
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     int len = o->nval;
 
     for (i = 0; i < len; i++)
@@ -457,52 +456,52 @@ struct contents_data {
     int i;
 };
 
-static void
-get_bi_value(db_prop_handle h, Var * value)
+void
+FlatFileDatabase::get_bi_value(db_prop_handle h, Var * value)
 {
     Object *o = (Object *)h.ptr;
 
     switch (h.built_in) {
         case BP_NAME:
             value->type = TYPE_STR;
-            value->v.str = str_ref(dbpriv_object_name(o));
+            value->v.str = str_ref(priv_object_name(o));
             break;
         case BP_OWNER:
             value->type = TYPE_OBJ;
-            value->v.obj = dbpriv_object_owner(o);
+            value->v.obj = priv_object_owner(o);
             break;
         case BP_PROGRAMMER:
             value->type = TYPE_INT;
-            value->v.num = dbpriv_object_has_flag(o, FLAG_PROGRAMMER);
+            value->v.num = priv_object_has_flag(o, FLAG_PROGRAMMER);
             break;
         case BP_WIZARD:
             value->type = TYPE_INT;
-            value->v.num = dbpriv_object_has_flag(o, FLAG_WIZARD);
+            value->v.num = priv_object_has_flag(o, FLAG_WIZARD);
             break;
         case BP_R:
             value->type = TYPE_INT;
-            value->v.num = dbpriv_object_has_flag(o, FLAG_READ);
+            value->v.num = priv_object_has_flag(o, FLAG_READ);
             break;
         case BP_W:
             value->type = TYPE_INT;
-            value->v.num = dbpriv_object_has_flag(o, FLAG_WRITE);
+            value->v.num = priv_object_has_flag(o, FLAG_WRITE);
             break;
         case BP_F:
             value->type = TYPE_INT;
-            value->v.num = dbpriv_object_has_flag(o, FLAG_FERTILE);
+            value->v.num = priv_object_has_flag(o, FLAG_FERTILE);
             break;
         case BP_A:
             value->type = TYPE_INT;
-            value->v.num = dbpriv_object_has_flag(o, FLAG_ANONYMOUS);
+            value->v.num = priv_object_has_flag(o, FLAG_ANONYMOUS);
             break;
         case BP_LOCATION:
-            *value = var_ref(dbpriv_object_location(o));
+            *value = var_ref(priv_object_location(o));
             break;
         case BP_LAST_MOVE:
-            *value = var_ref(dbpriv_object_last_move(o));
+            *value = var_ref(priv_object_last_move(o));
             break;
         case    BP_CONTENTS:
-            *value = var_ref(dbpriv_object_contents(o));
+            *value = var_ref(priv_object_contents(o));
             break;
         default:
             panic_moo("Unknown built-in property in GET_BI_VALUE!");
@@ -511,9 +510,9 @@ get_bi_value(db_prop_handle h, Var * value)
 
 /* does NOT consume `obj' and `name' */
 db_prop_handle
-db_find_property(Var obj, const char *name, Var *value)
+FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     int hash = str_hash(name);
 
     static struct {
@@ -550,7 +549,7 @@ db_find_property(Var obj, const char *name, Var *value)
 
     h.built_in = BP_NONE;
 
-    Var ancestor, ancestors = db_ancestors(obj, false);
+    Var ancestor, ancestors = this->ancestors(obj, false);
 
     Proplist *props = &(o->propdefs);
     Propdef *defs = props->l;
@@ -573,7 +572,7 @@ db_find_property(Var obj, const char *name, Var *value)
         if (!is_valid(ancestor))
             continue;
 
-        t = dbpriv_dereference(ancestor);
+        t = priv_dereference(ancestor);
 
         props = &(t->propdefs);
         defs = props->l;
@@ -611,12 +610,12 @@ done:
                 FOR_EACH(parent, parents, i2, c2)
                 if ((offset = properties_offset(Var::new_obj(((Object *)h.definer)->id), parent)) > -1)
                     break;
-                o = dbpriv_find_object(parent.v.obj);
+                o = priv_find_object(parent.v.obj);
                 prop = o->propval + offset + i;
             }
             else if (TYPE_OBJ == o->parents.type && NOTHING != o->parents.v.obj) {
                 int offset = properties_offset(Var::new_obj(((Object *)h.definer)->id), o->parents);
-                o = dbpriv_find_object(o->parents.v.obj);
+                o = priv_find_object(o->parents.v.obj);
                 prop = o->propval + offset + i;
             }
         }
@@ -627,19 +626,19 @@ done:
 }
 
 int
-db_is_property_defined_on(db_prop_handle h, Var obj)
+FlatFileDatabase::is_property_defined_on(db_prop_handle h, Var obj)
 {
-    return (dbpriv_dereference(obj) == h.definer);
+    return (priv_dereference(obj) == h.definer);
 }
 
 int
-db_is_property_built_in(db_prop_handle h)
+FlatFileDatabase::is_property_built_in(db_prop_handle h)
 {
     return h.built_in;
 }
 
 Var
-db_property_value(db_prop_handle h)
+FlatFileDatabase::property_value(db_prop_handle h)
 {
     Var value;
 
@@ -655,7 +654,7 @@ db_property_value(db_prop_handle h)
 }
 
 void
-db_set_property_value(db_prop_handle h, Var value)
+FlatFileDatabase::set_property_value(db_prop_handle h, Var value)
 {
     if (!h.built_in) {
         Pval *prop = (Pval *)h.ptr;
@@ -670,12 +669,12 @@ db_set_property_value(db_prop_handle h, Var value)
             case BP_NAME:
                 if (value.type != TYPE_STR)
                     goto complain;
-                dbpriv_set_object_name(o, value.v.str);
+                priv_set_object_name(o, value.v.str);
                 break;
             case BP_OWNER:
                 if (value.type != TYPE_OBJ)
                     goto complain;
-                dbpriv_set_object_owner(o, value.v.obj);
+                priv_set_object_owner(o, value.v.obj);
                 break;
             case BP_PROGRAMMER:
                 flag = FLAG_PROGRAMMER;
@@ -696,9 +695,9 @@ db_set_property_value(db_prop_handle h, Var value)
                 flag = FLAG_ANONYMOUS;
 finish_flag:
                 if (is_true(value))
-                    dbpriv_set_object_flag(o, flag);
+                    priv_set_object_flag(o, flag);
                 else
-                    dbpriv_clear_object_flag(o, flag);
+                    priv_clear_object_flag(o, flag);
                 free_var(value);
                 break;
             case BP_LOCATION:
@@ -714,7 +713,7 @@ complain:
 }
 
 Objid
-db_property_owner(db_prop_handle h)
+FlatFileDatabase::property_owner(db_prop_handle h)
 {
     if (h.built_in) {
         panic_moo("Built-in property in DB_PROPERTY_OWNER!");
@@ -727,7 +726,7 @@ db_property_owner(db_prop_handle h)
 }
 
 void
-db_set_property_owner(db_prop_handle h, Objid oid)
+FlatFileDatabase::set_property_owner(db_prop_handle h, Objid oid)
 {
     if (h.built_in)
         panic_moo("Built-in property in DB_SET_PROPERTY_OWNER!");
@@ -739,7 +738,7 @@ db_set_property_owner(db_prop_handle h, Objid oid)
 }
 
 unsigned
-db_property_flags(db_prop_handle h)
+FlatFileDatabase::property_flags(db_prop_handle h)
 {
     if (h.built_in) {
         panic_moo("Built-in property in DB_PROPERTY_FLAGS!");
@@ -752,7 +751,7 @@ db_property_flags(db_prop_handle h)
 }
 
 void
-db_set_property_flags(db_prop_handle h, unsigned flags)
+FlatFileDatabase::set_property_flags(db_prop_handle h, unsigned flags)
 {
     if (h.built_in)
         panic_moo("Built-in property in DB_SET_PROPERTY_FLAGS!");
@@ -764,10 +763,10 @@ db_set_property_flags(db_prop_handle h, unsigned flags)
 }
 
 int
-db_property_allows(db_prop_handle h, Objid progr, db_prop_flag flag)
+FlatFileDatabase::property_allows(db_prop_handle h, Objid progr, db_prop_flag flag)
 {
-    return ((db_property_flags(h) & flag)
-            || progr == db_property_owner(h)
+    return ((property_flags(h) & flag)
+            || progr == property_owner(h)
             || is_wizard(progr));
 }
 
@@ -779,7 +778,7 @@ db_property_allows(db_prop_handle h, Objid progr, db_prop_flag flag)
  * their ancestors define a property with the same name.
  */
 int
-dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
+FlatFileDatabase::priv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
 {
     /* build a hypothetical list of ancestors from the supplied parents */
     /* `obj' must not be in any of `parents' ancestors */
@@ -798,7 +797,7 @@ dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
     while (listlength(stack) > 0) {
         POP_TOP(top, stack);
         if (is_valid(top)) {
-            Object *o = dbpriv_dereference(top);
+            Object *o = priv_dereference(top);
             if (!seen.insert(o).second) {
                 free_var(top);
                 continue;
@@ -817,7 +816,7 @@ dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
     free_var(stack);
 
     int has_kids = (TYPE_LIST == anon_kids.type && listlength(anon_kids) > 0);
-    Object *o2, *o3, *o = dbpriv_dereference(obj);
+    Object *o2, *o3, *o = priv_dereference(obj);
     Proplist *props;
     Var ancestor;
     int i, c, x;
@@ -826,7 +825,7 @@ dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
     /* check props in descendants & anonymous children */
 
     FOR_EACH(ancestor, ancestors, i, c) {
-        o2 = dbpriv_dereference(ancestor);
+        o2 = priv_dereference(ancestor);
         props = &o2->propdefs;
 
         for (x = 0; x < props->cur_length; x++) {
@@ -839,7 +838,7 @@ dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
 
             if (has_kids) {
                 FOR_EACH(obj, anon_kids, i2, c2) {
-                    o3 = dbpriv_dereference(obj);
+                    o3 = priv_dereference(obj);
                     if (property_defined_at(props->l[x].name,
                                             props->l[x].hash,
                                             o3)) {
@@ -854,13 +853,13 @@ dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
     /* check props in parents */
 
     FOR_EACH(ancestor, ancestors, i, c) {
-        o2 = dbpriv_dereference(ancestor);
+        o2 = priv_dereference(ancestor);
         props = &o2->propdefs;
 
         FOR_EACH(obj, ancestors, i2, c2) {
             if (equality(obj, ancestor, 0))
                 continue;
-            o3 = dbpriv_dereference(obj);
+            o3 = priv_dereference(obj);
             for (x = 0; x < props->cur_length; x++) {
                 if (property_defined_at(props->l[x].name,
                                         props->l[x].hash,
@@ -938,8 +937,8 @@ dbpriv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids)
  * Re-lay-out a single object's property values, given the ancestor lists it
  * had before and after the chparent.  Does not touch anything else.
  */
-static void
-relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
+void
+FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
 {
     Object *o;
     Var ancestor;
@@ -958,7 +957,7 @@ relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
 
     offset = 0;
     FOR_EACH(ancestor, old_ancestors, i1, c1) {
-        o = dbpriv_dereference(ancestor);
+        o = priv_dereference(ancestor);
         old_offsets[i1 - 1] = offset;
         offset += o->propdefs.cur_length;
     }
@@ -966,7 +965,7 @@ relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
 
     offset = 0;
     FOR_EACH(ancestor, new_ancestors, i1, c1) {
-        o = dbpriv_dereference(ancestor);
+        o = priv_dereference(ancestor);
         new_offsets[i1 - 1] = offset;
         offset += o->propdefs.cur_length;
         free_waif_propdefs((WaifPropdefs*)o->waif_propdefs);
@@ -980,7 +979,7 @@ relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
      * Otherwise, add new clear property values and delete any
      * remaining property values.
      */
-    Object *me = dbpriv_dereference(obj);
+    Object *me = priv_dereference(obj);
     Pval *new_propval = nullptr;
 
     /* The ancestry snapshot taken before the graph changed should make this
@@ -1031,7 +1030,7 @@ relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
                     if (!valid(parent.v.obj))
                         continue;
                     if ((poffset = properties_offset(ancestor, parent)) > -1) {
-                        po = dbpriv_find_object(parent.v.obj);
+                        po = priv_find_object(parent.v.obj);
                         break;
                     }
                 }
@@ -1078,7 +1077,7 @@ relayout_properties(Var obj, Var old_ancestors, Var new_ancestors)
  *
  *   - Worse, an affected object's *old* ancestor list cannot be recovered
  *     once the graph has been mutated.  The old code rebuilt it by calling
- *     db_ancestors() on the object's other parents -- but if one of those is
+ *     ancestors() on the object's other parents -- but if one of those is
  *     itself a descendant of the reparented object, that call returns the
  *     *new* ancestry, which silently inflates the old layout and sends the
  *     copy and free loops past the end of `propval'.
@@ -1094,14 +1093,14 @@ struct AncestrySnapshot {
 };
 
 void *
-dbpriv_snapshot_ancestry(Var obj, Var anon_kids)
+FlatFileDatabase::priv_snapshot_ancestry(Var obj, Var anon_kids)
 {
     AncestrySnapshot *snap = new AncestrySnapshot();
 
     /* `obj' and every permanent object below it: exactly the set whose
      * ancestry -- and therefore property layout -- a chparent can change. */
     Var affected = (TYPE_OBJ == obj.type)
-                   ? db_descendants(obj, true)
+                   ? descendants(obj, true)
                    : enlist_var(var_ref(obj));
 
     /* ...plus their anonymous children.  Anonymous objects cannot be parents,
@@ -1112,7 +1111,7 @@ dbpriv_snapshot_ancestry(Var obj, Var anon_kids)
         Var d;
         int i, c;
         FOR_EACH(d, affected, i, c)
-            dbpriv_append_anon_list(d.v.obj, &anons, &seen);
+            priv_append_anon_list(d.v.obj, &anons, &seen);
     }
     if (TYPE_LIST == anon_kids.type) {
         Var k;
@@ -1127,7 +1126,7 @@ dbpriv_snapshot_ancestry(Var obj, Var anon_kids)
     int i, c;
     FOR_EACH(a, affected, i, c) {
         snap->objs.push_back(var_ref(a));
-        snap->old_ancestors.push_back(db_ancestors(a, true));
+        snap->old_ancestors.push_back(ancestors(a, true));
     }
 
     free_var(affected);
@@ -1135,8 +1134,8 @@ dbpriv_snapshot_ancestry(Var obj, Var anon_kids)
     return snap;
 }
 
-static void
-free_ancestry_snapshot(void *snapshot)
+void
+FlatFileDatabase::free_ancestry_snapshot(void *snapshot)
 {
     AncestrySnapshot *snap = (AncestrySnapshot *)snapshot;
     size_t n = snap->objs.size();
@@ -1150,7 +1149,7 @@ free_ancestry_snapshot(void *snapshot)
 }
 
 void
-dbpriv_fix_properties_after_chparent(void *snapshot)
+FlatFileDatabase::priv_fix_properties_after_chparent(void *snapshot)
 {
     AncestrySnapshot *snap = (AncestrySnapshot *)snapshot;
     size_t n = snap->objs.size();
@@ -1161,8 +1160,8 @@ dbpriv_fix_properties_after_chparent(void *snapshot)
      * skip the ordering machinery entirely rather than allocating a map,
      * two vectors and a set to sort a single element. */
     if (1 == n) {
-        if (nullptr != dbpriv_dereference(snap->objs[0])) {
-            Var new_ancestors = db_ancestors(snap->objs[0], true);
+        if (nullptr != priv_dereference(snap->objs[0])) {
+            Var new_ancestors = ancestors(snap->objs[0], true);
             relayout_properties(snap->objs[0], snap->old_ancestors[0],
                                 new_ancestors);
             free_var(new_ancestors);
@@ -1173,7 +1172,7 @@ dbpriv_fix_properties_after_chparent(void *snapshot)
 
     std::unordered_map<Object *, size_t> index;
     for (k = 0; k < n; k++) {
-        Object *o = dbpriv_dereference(snap->objs[k]);
+        Object *o = priv_dereference(snap->objs[k]);
         if (nullptr != o)
             index[o] = k;
     }
@@ -1185,7 +1184,7 @@ dbpriv_fix_properties_after_chparent(void *snapshot)
     std::vector<std::vector<size_t> > children(n);
 
     for (k = 0; k < n; k++) {
-        Object *o = dbpriv_dereference(snap->objs[k]);
+        Object *o = priv_dereference(snap->objs[k]);
         if (nullptr == o)
             continue;
         Var parent, parents = enlist_var(var_ref(o->parents));
@@ -1196,7 +1195,7 @@ dbpriv_fix_properties_after_chparent(void *snapshot)
             if (TYPE_OBJ != parent.type || NOTHING == parent.v.obj)
                 continue;
 
-            Object *po = dbpriv_find_object(parent.v.obj);
+            Object *po = priv_find_object(parent.v.obj);
             if (nullptr == po)
                 continue;
 
@@ -1239,9 +1238,9 @@ dbpriv_fix_properties_after_chparent(void *snapshot)
 
     for (size_t q = 0; q < order.size(); q++) {
         k = order[q];
-        if (nullptr == dbpriv_dereference(snap->objs[k]))
+        if (nullptr == priv_dereference(snap->objs[k]))
             continue;
-        Var new_ancestors = db_ancestors(snap->objs[k], true);
+        Var new_ancestors = ancestors(snap->objs[k], true);
         relayout_properties(snap->objs[k], snap->old_ancestors[k], new_ancestors);
         free_var(new_ancestors);
     }

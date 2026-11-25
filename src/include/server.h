@@ -178,7 +178,7 @@ bool is_trusted_proxy(Objid connection);
 /* Is the connecting IP a trusted proxy ($server_options.trusted_proxies) */
 int proxy_connected(Objid connection, char *command);
 
-#include "db.h"
+#include "database.h"
 
 /* Some server options are cached for performance reasons.
    Changes to cached options must be followed by load_server_options()

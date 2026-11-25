@@ -768,7 +768,7 @@ bf_reseed_random(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     reseed_rng();

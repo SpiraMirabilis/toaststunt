@@ -218,11 +218,12 @@ set(src_CXXSRCS
     src/code_gen.cc
     src/collection.cc
     src/crypto.cc
-    src/db_file.cc
+    src/flatfile_db_dump.cc
     src/dbio.cc
-    src/db_objects.cc
-    src/db_properties.cc
-    src/db_verbs.cc
+    src/flatfile_db_objects.cc
+    src/flatfile_db_properties.cc
+    src/flatfile_db_verbs.cc
+    src/database.cc
     src/decompile.cc
     src/disassemble.cc
     src/preps.cc

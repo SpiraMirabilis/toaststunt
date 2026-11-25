@@ -199,7 +199,7 @@ static void
 for_all_children(Var v, gc_func *fp)
 {
     if (v.is_object())
-        db_for_all_propvals(v, do_obj, (void *)fp);
+        db->for_all_propvals(v, do_obj, (void *)fp);
     else if (TYPE_LIST == v.type)
         listforeach(v, do_list, (void *)fp);
     else if (TYPE_MAP == v.type)
@@ -409,7 +409,7 @@ bf_run_gc(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     gc_run_called = 1;
@@ -422,7 +422,7 @@ bf_gc_stats(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     int color[7] = {0, 0, 0, 0, 0, 0, 0};

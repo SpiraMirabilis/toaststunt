@@ -31,7 +31,7 @@
            - Traversing parent/child hierarchies (db_object_isa, db_ancestors)
 
            (Consider: Your function is iterating through all objects in one thread. The main thread then recycles
-           an object. You did a valid() check in your function, but the recycle happened right after that, so now
+           an object. You did a db->valid() check in your function, but the recycle happened right after that, so now
            you're in unsafe territory.)
 
   Demonstrates:
@@ -275,7 +275,7 @@ bf_threads(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     int count = 0;
@@ -300,7 +300,7 @@ static package bf_thread_pool(Var arglist, Byte next, void *vdata, Objid progr)
     const int value = (nargs > 2 ? arglist.v.list[3].v.num : 0);
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     threadpool *the_pool = thread_pool_by_name(pool);

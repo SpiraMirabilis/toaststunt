@@ -32,7 +32,7 @@
 
 #include <mysql.h>
 
-#include "db.h"
+#include "database.h"
 #include "functions.h"
 #include "json.h"
 #include "list.h"
@@ -416,7 +416,7 @@ bf_mysql_fields(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Objid oid = arglist.v.list[1].v.obj;
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
     MYSQL_CONN *wrapper = live_connection(oid);
     if (wrapper == nullptr)
@@ -463,7 +463,7 @@ static package
 bf_mysql_set_options(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Objid oid = arglist.v.list[1].v.obj;
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -483,7 +483,7 @@ bf_mysql_status(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Objid oid = arglist.v.list[1].v.obj;
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
     MYSQL_CONN *wrapper = live_connection(oid);
     if (wrapper == nullptr)
@@ -496,7 +496,7 @@ static package
 bf_mysql_connections(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
     Var r = new_list(sql_connections.size());
     int count = 0;
@@ -511,7 +511,7 @@ bf_mysql_close(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Objid oid = arglist.v.list[1].v.obj;
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
     MYSQL_CONN *wrapper = resolve_mysql_connection(oid);
     if (wrapper == nullptr)
@@ -573,7 +573,7 @@ bf_mysql_next_row(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Objid oid = arglist.v.list[1].v.obj;
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     MYSQL_CONN *wrapper = live_connection(oid);
@@ -610,7 +610,7 @@ bf_mysql_next_row(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_mysql_query(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -651,7 +651,7 @@ static package
 bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr)
 {
 #ifdef OUTBOUND_NETWORK
-    if (!is_wizard(progr) || !outbound_network_enabled) {
+    if (!db->is_wizard(progr) || !outbound_network_enabled) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -679,9 +679,9 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr)
 
     /* $server_options.default_mysql_options may hold a MAP of options */
     Var serv_opts = get_system_property("server_options");
-    if (serv_opts.type == TYPE_OBJ && valid(serv_opts.v.obj)) {
+    if (serv_opts.type == TYPE_OBJ && db->valid(serv_opts.v.obj)) {
         Var value;
-        db_prop_handle h = db_find_property(serv_opts, "default_mysql_options", &value);
+        db_prop_handle h = db->find_property(serv_opts, "default_mysql_options", &value);
         if (h.ptr && value.type == TYPE_MAP)
             mapforeach(value, compare_options, (void *)wrapper);
     }
@@ -734,7 +734,7 @@ bf_mysql_ping(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Objid oid = arglist.v.list[1].v.obj;
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
     MYSQL_CONN *wrapper = resolve_mysql_connection(oid);
     int status = mysql_connection_status(wrapper);

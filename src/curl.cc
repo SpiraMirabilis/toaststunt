@@ -634,7 +634,7 @@ bf_curl(Var arglist, Byte next, void *vdata, Objid progr)
 {
     const int nargs = arglist.v.list[0].v.num;
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     } else if (!outbound_network_enabled) {

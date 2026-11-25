@@ -46,7 +46,7 @@
 #include <netinet/in.h>
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
 #include "preps.h"
 #include "disassemble.h"
@@ -330,7 +330,7 @@ panic_moo(const char *message)
     print_error_backtrace("server panic", output_to_log);
     send_shutdown_message("server panic");
     network_shutdown();
-    db_flush(FLUSH_PANIC);
+    db->flush(FLUSH_PANIC);
 
     abort_server();
 }
@@ -523,8 +523,8 @@ object_name(Objid oid)
     if (!s)
         s = new_stream(30);
 
-    if (valid(oid))
-        stream_printf(s, "%s (#%" PRIdN ")", db_object_name(oid), oid);
+    if (db->valid(oid))
+        stream_printf(s, "%s (#%" PRIdN ")", db->object_name(oid), oid);
     else
         stream_printf(s, "#%" PRIdN "", oid);
 
@@ -545,13 +545,13 @@ call_notifier(Objid player, Objid handler, const char *verb_name)
 int
 get_server_option(Objid oid, const char *name, Var * r)
 {
-    if (((valid(oid) &&
-            db_find_property(Var::new_obj(oid), "server_options", r).ptr)
-            || (valid(SYSTEM_OBJECT) &&
-                db_find_property(Var::new_obj(SYSTEM_OBJECT), "server_options", r).ptr))
+    if (((db->valid(oid) &&
+            db->find_property(Var::new_obj(oid), "server_options", r).ptr)
+            || (db->valid(SYSTEM_OBJECT) &&
+                db->find_property(Var::new_obj(SYSTEM_OBJECT), "server_options", r).ptr))
             && r->type == TYPE_OBJ
-            && valid(r->v.obj)
-            && db_find_property(*r, name, r).ptr)
+            && db->valid(r->v.obj)
+            && db->find_property(*r, name, r).ptr)
         return 1;
 
     return 0;
@@ -608,8 +608,8 @@ void
 queue_anonymous_object(Var v)
 {
     assert(TYPE_ANON == v.type);
-    assert(!db_object_has_flag2(v, FLAG_RECYCLED));
-    assert(!db_object_has_flag2(v, FLAG_INVALID));
+    assert(!db->object_has_flag2(v, FLAG_RECYCLED));
+    assert(!db->object_has_flag2(v, FLAG_INVALID));
     assert(!queue_includes(v));
 
     if (!pending_free) {
@@ -650,24 +650,24 @@ recycle_anonymous_objects(void)
         pending_free = head;
         head = next;
 
-        assert(!db_object_has_flag2(v, FLAG_RECYCLED));
-        assert(!db_object_has_flag2(v, FLAG_INVALID));
+        assert(!db->object_has_flag2(v, FLAG_RECYCLED));
+        assert(!db->object_has_flag2(v, FLAG_INVALID));
 
-        db_set_object_flag2(v, FLAG_RECYCLED);
+        db->set_object_flag2(v, FLAG_RECYCLED);
 
         /* the best approximation I could think of */
         run_server_task(-1, v, "recycle", new_list(0), "", nullptr);
 
-        /* We'd like to run `db_change_parents()' to be consistent
+        /* We'd like to run `db->change_parents()' to be consistent
          * with the pattern laid out in `bf_recycle()', but we can't
          * because the object can be invalid at this point due to
          * changes in parentage.
          */
-        /*db_change_parents(v, nothing, none);*/
+        /*db->change_parents(v, nothing, none);*/
 
-        incr_quota(db_object_owner2(v));
+        incr_quota(db->object_owner2(v));
 
-        db_destroy_anonymous_object(v.v.anon);
+        db->destroy_anonymous_object(v.v.anon);
 
         free_var(v);
     }
@@ -862,9 +862,9 @@ main_loop(void)
                             new_list(0), "", nullptr);
             network_process_io(0);
 #ifdef UNFORKED_CHECKPOINTS
-            call_checkpoint_notifier(db_flush(FLUSH_ALL_NOW));
+            call_checkpoint_notifier(db->flush(FLUSH_ALL_NOW));
 #else
-            if (!db_flush(FLUSH_ALL_NOW))
+            if (!db->flush(FLUSH_ALL_NOW))
                 call_checkpoint_notifier(0);
 #endif
             set_checkpoint_timer(0);
@@ -918,7 +918,7 @@ main_loop(void)
                                      0);
                     network_close(h->nhandle);
                     free_shandle(h);
-                } else if (h->connection_time != 0 && !valid(h->player)) {
+                } else if (h->connection_time != 0 && !db->valid(h->player)) {
                     lock_connection_name_mutex(h->nhandle);
                     oklog("RECYCLED: #%" PRIdN " on %s\n",
                           h->player,
@@ -943,9 +943,9 @@ main_loop(void)
                     network_close(h->nhandle);
                     free_shandle(h);
                 } else if (h->switched) {
-                    if (h->switched != h->player && is_user(h->switched))
+                    if (h->switched != h->player && db->is_user(h->switched))
                         call_notifier(h->switched, h->listener, "user_disconnected");
-                    if (is_user(h->player))
+                    if (db->is_user(h->player))
                         call_notifier(h->player, h->listener, h->switched == h->player ? "user_reconnected" : "user_connected");
                     h->switched = 0;
                 }
@@ -1071,28 +1071,28 @@ emergency_mode()
 
     while (start_ok < 0) {
         /* Find/create a wizard to run commands as... */
-        if (!is_wizard(wizard)) {
+        if (!db->is_wizard(wizard)) {
             Objid first_valid = -1;
 
             if (wizard >= 0)
                 printf("** Object #%" PRIdN " is not a wizard...\n", wizard);
 
-            for (wizard = 0; wizard <= db_last_used_objid(); wizard++)
-                if (is_wizard(wizard))
+            for (wizard = 0; wizard <= db->last_used_objid(); wizard++)
+                if (db->is_wizard(wizard))
                     break;
-                else if (valid(wizard) && first_valid < 0)
+                else if (db->valid(wizard) && first_valid < 0)
                     first_valid = wizard;
 
-            if (!is_wizard(wizard)) {
+            if (!db->is_wizard(wizard)) {
                 if (first_valid < 0) {
-                    first_valid = db_create_object(-1);
-                    db_set_object_owner(first_valid, first_valid);
-                    db_change_parents(Var::new_obj(first_valid), new_list(0), none);
+                    first_valid = db->create_object(-1);
+                    db->set_object_owner(first_valid, first_valid);
+                    db->change_parents(Var::new_obj(first_valid), new_list(0), none);
                     printf("** No objects in database; created #%" PRIdN ".\n",
                            first_valid);
                 }
                 wizard = first_valid;
-                db_set_object_flag(wizard, FLAG_WIZARD);
+                db->set_object_flag(wizard, FLAG_WIZARD);
                 printf("** No wizards in database; wizzed #%" PRIdN ".\n", wizard);
             }
             printf("** Now running emergency commands as #%" PRIdN " ...\n\n", wizard);
@@ -1204,7 +1204,7 @@ emergency_mode()
 
                     program = parse_list_as_program(code, &errors);
                     if (program) {
-                        db_set_verb_program(h, program);
+                        db->set_verb_program(h, program);
                         printf("Verb programmed.\n");
                     } else {
                         int i;
@@ -1227,7 +1227,7 @@ emergency_mode()
                 h = find_verb_for_programming(wizard, verbref,
                                               &message, &vname);
                 if (h.ptr)
-                    unparse_to_file(stdout, db_verb_program(h), 0, 1,
+                    unparse_to_file(stdout, db->verb_program(h), 0, 1,
                                     MAIN_VECTOR);
                 else
                     printf("%s\n", message);
@@ -1239,7 +1239,7 @@ emergency_mode()
                 h = find_verb_for_programming(wizard, verbref,
                                               &message, &vname);
                 if (h.ptr)
-                    disassemble_to_file(stdout, db_verb_program(h));
+                    disassemble_to_file(stdout, db->verb_program(h));
                 else
                     printf("%s\n", message);
             } else if (!strcasecmp(command, "abort") && nargs == 0) {
@@ -1911,19 +1911,19 @@ find_network_handle(Objid obj, network_handle **handle)
 static void
 set_system_object_integer_limits()
 {
-    if (!valid(SYSTEM_OBJECT))
+    if (!db->valid(SYSTEM_OBJECT))
         return;
 
     Var value;
     db_prop_handle h;
 
-    h = db_find_property(Var::new_obj(SYSTEM_OBJECT), "maxint", &value);
+    h = db->find_property(Var::new_obj(SYSTEM_OBJECT), "maxint", &value);
     if (h.ptr)
-        db_set_property_value(h, Var::new_int(MAXINT));
+        db->set_property_value(h, Var::new_int(MAXINT));
 
-    h = db_find_property(Var::new_obj(SYSTEM_OBJECT), "minint", &value);
+    h = db->find_property(Var::new_obj(SYSTEM_OBJECT), "minint", &value);
     if (h.ptr)
-        db_set_property_value(h, Var::new_int(MININT));
+        db->set_property_value(h, Var::new_int(MININT));
 
 }
 
@@ -1931,7 +1931,7 @@ void
 print_usage()
 {
     fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
-            this_program, db_usage_string());
+            this_program, db->usage_string());
     fprintf(stderr, "\nMETA OPTIONS\n");
     fprintf(stderr, "  %-20s %s\n", "-v, --version", "current version");
     fprintf(stderr, "  %-20s %s\n", "-h, --help", "show usage information and command-line options");
@@ -2197,8 +2197,10 @@ main(int argc, char **argv)
 
     build_prep_table();
 
+    db = create_database("flatfile");
+
     if ((emergency && (script_file || script_line))
-            || !db_initialize(&argc, &argv)
+            || !db->initialize(&argc, &argv)
             || !network_initialize(argc, argv, &desc)) {
         print_usage();
         exit(1);
@@ -2335,7 +2337,7 @@ main(int argc, char **argv)
     initial_tls_ports.shrink_to_fit();
 #endif
 
-    if (!db_load())
+    if (!db->load())
         exit(1);
 
     free_reordered_rt_env_values();
@@ -2392,8 +2394,8 @@ main(int argc, char **argv)
 #ifdef ENABLE_GC
     gc_collect();
 #endif
-    db_shutdown();
-    db_clear_ancestor_cache();
+    db->shutdown();
+    db->clear_ancestor_cache();
     sqlite_shutdown();
     curl_shutdown();
     pcre_shutdown();
@@ -2431,13 +2433,13 @@ bf_renumber(Var arglist, Byte next, void *vdata, Objid progr)
     Objid o = arglist.v.list[1].v.obj;
     free_var(arglist);
 
-    if (!valid(o))
+    if (!db->valid(o))
         return make_error_pack(E_INVARG);
-    else if (!is_wizard(progr))
+    else if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     r.type = TYPE_OBJ;
-    r.v.obj = db_renumber_object(o);
+    r.v.obj = db->renumber_object(o);
     return make_var_pack(r);
 }
 
@@ -2446,10 +2448,10 @@ bf_reset_max_object(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
-    db_reset_last_used_objid();
+    db->reset_last_used_objid();
     return no_var_pack();
 }
 
@@ -2564,7 +2566,7 @@ static package
 bf_usage(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     Var r = new_list(9);
@@ -2624,7 +2626,7 @@ bf_shutdown(Var arglist, Byte next, void *vdata, Objid progr)
     const char *message = (nargs >= 1 ? arglist.v.list[1].v.str : nullptr);
     const int unclean_shutdown = (nargs >= 2 ? is_true(arglist.v.list[2]) : 0);
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -2651,7 +2653,7 @@ static package
 bf_dump_database(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     checkpoint_requested = CHKPT_FUNC;
@@ -2665,7 +2667,7 @@ bf_db_disk_size(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
     v.type = TYPE_INT;
-    if ((v.v.num = db_disk_size()) < 0)
+    if ((v.v.num = db->disk_size()) < 0)
         return make_raise_pack(E_QUOTA, "No database file(s) available", zero);
     else
         return make_var_pack(v);
@@ -2702,7 +2704,7 @@ bf_open_network_connection(Var arglist, Byte next, void *vdata, Objid progr)
     bool verify_tls = false;
 #endif
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -2874,7 +2876,7 @@ bf_connection_name(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     free_var(arglist);
-    if (!is_wizard(progr) && progr != who)
+    if (!db->is_wizard(progr) && progr != who)
         return make_error_pack(E_PERM);
     else if (!r.v.str)
         return make_error_pack(E_INVARG);
@@ -2932,7 +2934,7 @@ name_lookup_callback(Var arglist, Var *ret, void *extra_data)
 static package
 bf_name_lookup(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr) && progr != arglist.v.list[1].v.obj)
+    if (!db->is_wizard(progr) && progr != arglist.v.list[1].v.obj)
         return make_error_pack(E_PERM);
 
     /* The main thread should keep track of nhandle refcounts to
@@ -2964,7 +2966,7 @@ bf_notify(Var arglist, Byte next, void *vdata, Objid progr)
     shandle *h = find_shandle(conn);
     Var r;
 
-    if (!is_wizard(progr) && progr != conn) {
+    if (!db->is_wizard(progr) && progr != conn) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -2997,7 +2999,7 @@ bf_boot_player(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (oid != progr && !is_wizard(progr))
+    if (oid != progr && !db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     boot_player(oid);
@@ -3013,7 +3015,7 @@ bf_set_connection_option(Var arglist, Byte next, void *vdata, Objid progr)
     shandle *h = find_shandle(oid);
     enum error e = E_NONE;
 
-    if (oid != progr && !is_wizard(progr))
+    if (oid != progr && !db->is_wizard(progr))
         e = E_PERM;
     else if (!h || h->disconnect_me.load()
              || (!server_set_connection_option(h, option, value)
@@ -3040,7 +3042,7 @@ bf_connection_options(Var arglist, Byte next, void *vdata, Objid progr)
     if (!h || h->disconnect_me.load()) {
         free_var(arglist);
         return make_error_pack(E_INVARG);
-    } else if (oid != progr && !is_wizard(progr)) {
+    } else if (oid != progr && !db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -3071,7 +3073,7 @@ bf_connection_info(Var arglist, Byte next, void *vdata, Objid progr)
     if (!h || h->disconnect_me.load()) {
         free_var(arglist);
         return make_error_pack(E_INVARG);
-    } else if (oid != progr && !is_wizard(progr)) {
+    } else if (oid != progr && !db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -3189,10 +3191,10 @@ bf_listen(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     if (e == E_NONE) {
-        if (!is_wizard(progr)) {
+        if (!db->is_wizard(progr)) {
             e = E_PERM;
             sprintf(error_msg, "Permission denied");
-        } else if (!valid(oid) || find_slistener(desc, ipv6)) {
+        } else if (!db->valid(oid) || find_slistener(desc, ipv6)) {
             e = E_INVARG;
             sprintf(error_msg, "Invalid argument");
         } else if (!(l = new_slistener(oid, desc, print_messages, &e, ipv6, interface USE_TLS_BOOL TLS_CERT_PATH))) {
@@ -3227,7 +3229,7 @@ bf_unlisten(Var arglist, Byte next, void *vdata, Objid progr)
     enum error e = E_NONE;
     slistener *l = nullptr;
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         e = E_PERM;
     else if (!(l = find_slistener(desc, ipv6)))
         e = E_INVARG;
@@ -3289,7 +3291,7 @@ bf_buffered_output_length(Var arglist, Byte next, void *vdata, Objid progr)
 
         if (!h)
             return make_error_pack(E_INVARG);
-        else if (progr != conn && !is_wizard(progr))
+        else if (progr != conn && !db->is_wizard(progr))
             return make_error_pack(E_PERM);
 
         r.v.num = network_buffered_output_length(h->nhandle);

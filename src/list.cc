@@ -1605,7 +1605,7 @@ bf_chr(Var arglist, Byte next, void *vdata, Objid progr)
 
     TRY_STREAM;
     try {
-        int encoded = (!is_wizard(progr) ? encode_binary(s, arglist, 32, 254) : encode_binary(s, arglist, 0, 255));
+        int encoded = (!db->is_wizard(progr) ? encode_binary(s, arglist, 32, 254) : encode_binary(s, arglist, 0, 255));
         if (encoded) {
             r.type = TYPE_STR;
             r.v.str = str_dup(stream_contents(s));

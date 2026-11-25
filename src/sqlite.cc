@@ -211,7 +211,7 @@ void sqlite_shutdown()
 static package
 bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -289,7 +289,7 @@ bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_sqlite_close(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -316,7 +316,7 @@ bf_sqlite_handles(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     Var r = new_list(sqlite_connections.size());
@@ -333,7 +333,7 @@ bf_sqlite_handles(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_sqlite_info(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -458,7 +458,7 @@ static void sqlite_execute_thread_callback(Var args, Var *r, void *extra_data)
 static package
 bf_sqlite_execute(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -512,7 +512,7 @@ static void sqlite_query_thread_callback(Var args, Var *r, void *extra_data)
 static package
 bf_sqlite_query(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -540,7 +540,7 @@ bf_sqlite_query(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_sqlite_last_insert_row_id(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -585,7 +585,7 @@ bf_sqlite_limit(Var arglist, Byte next, void *vdata, Objid progr)
 
     static const int max_categories = sizeof(categories) / sizeof(categories[0]);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);
@@ -630,7 +630,7 @@ bf_sqlite_limit(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_sqlite_interrupt(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
     {
         free_var(arglist);
         return make_error_pack(E_PERM);

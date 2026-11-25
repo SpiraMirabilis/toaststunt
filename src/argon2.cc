@@ -54,7 +54,7 @@ static void argon2_thread_callback(Var arglist, Var *r, void *extra_data)
 static package
 bf_argon2(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }
@@ -89,7 +89,7 @@ static void argon2_verify_thread_callback(Var arglist, Var *r, void *extra_data)
 static package
 bf_argon2_verify(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
         free_var(arglist);
         return make_error_pack(E_PERM);
     }

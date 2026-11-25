@@ -16,7 +16,7 @@
  *****************************************************************************/
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "quota.h"
 #include "structures.h"
 
@@ -31,10 +31,10 @@ decr_quota(Objid player)
     db_prop_handle h;
     Var v;
 
-    if (!valid(player))
+    if (!db->valid(player))
         return 1;
 
-    h = db_find_property(Var::new_obj(player), quota_name, &v);
+    h = db->find_property(Var::new_obj(player), quota_name, &v);
     if (!h.ptr)
         return 1;
 
@@ -45,7 +45,7 @@ decr_quota(Objid player)
         return 0;
 
     v.v.num--;
-    db_set_property_value(h, v);
+    db->set_property_value(h, v);
 #endif /* OWNERSHIP_QUOTA */
     return 1;
 }
@@ -57,10 +57,10 @@ incr_quota(Objid player)
     db_prop_handle h;
     Var v;
 
-    if (!valid(player))
+    if (!db->valid(player))
         return;
 
-    h = db_find_property(Var::new_obj(player), quota_name, &v);
+    h = db->find_property(Var::new_obj(player), quota_name, &v);
     if (!h.ptr)
         return;
 
@@ -68,6 +68,6 @@ incr_quota(Objid player)
         return;
 
     v.v.num++;
-    db_set_property_value(h, v);
+    db->set_property_value(h, v);
 #endif /* OWNERSHIP_QUOTA */
 }

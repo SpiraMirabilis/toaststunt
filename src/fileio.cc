@@ -270,7 +270,7 @@ static package file_raise_notokfilename(const char *funcid, const char *pathname
  ***************************************************************/
 
 static int file_verify_caller(Objid progr) {
-    return is_wizard(progr);
+    return db->is_wizard(progr);
 }
 
 static int file_verify_path(const char *pathname) {
@@ -1452,7 +1452,7 @@ static package bf_file_handles(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
         return make_error_pack(E_PERM);
 
     // We can't use file_table.size() here because it will create space for

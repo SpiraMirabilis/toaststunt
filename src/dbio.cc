@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
 #include "list.h"
 #include "log.h"
@@ -201,7 +201,7 @@ DbReader::read_var()
             r = read_var();
             break;
         case _TYPE_ANON:
-            r = db_read_anonymous(*this);
+            r = db->read_anonymous(*this);
             break;
         case _TYPE_WAIF:
             r = read_waif(*this);
@@ -385,7 +385,7 @@ DbWriter::write_var(Var v)
                 write_var(v.v.list[i + 1]);
             break;
         case TYPE_ANON:
-            db_write_anonymous(*this, v);
+            db->write_anonymous(*this, v);
             break;
         case TYPE_WAIF:
             write_waif(*this, v);
