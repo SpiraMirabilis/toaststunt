@@ -1039,14 +1039,17 @@ read_stdin_line(const char *prompt)
 
     char *line;
 
-    if ((line = linenoise(prompt)) && *line) {
+    errno = 0;
+    if (!(line = linenoise(prompt)))
+        /* Ctrl-C discards the line; anything else is end of file. */
+        return errno == EAGAIN ? "" : nullptr;
+
+    if (*line) {
         linenoiseHistoryAdd(line);
         stream_add_string(s, line);
-        free(line);
-        return reset_stream(s);
     }
-
-    return (char *)"";
+    free(line);
+    return reset_stream(s);
 }
 
 static void
@@ -1132,7 +1135,7 @@ emergency_mode()
                 printf("alone on a line.\n");
                 for (;;) {
                     line = read_stdin_line(" ");
-                    if (!strcmp(line, "."))
+                    if (!line || !strcmp(line, "."))
                         break;
                     else {
                         str.v.str = str_dup(line);
@@ -1203,7 +1206,7 @@ emergency_mode()
                     code = new_list(0);
                     str.type = TYPE_STR;
 
-                    while (strcmp(line = read_stdin_line(" "), ".")) {
+                    while ((line = read_stdin_line(" ")) && strcmp(line, ".")) {
                         str.v.str = str_dup(line);
                         code = listappend(code, str);
                     }
