@@ -1959,7 +1959,7 @@ set_system_object_integer_limits()
 void
 print_usage()
 {
-    fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
+    fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-J] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
             this_program, db->usage_string());
     fprintf(stderr, "\nMETA OPTIONS\n");
     fprintf(stderr, "  %-20s %s\n", "-v, --version", "current version");
@@ -1970,6 +1970,7 @@ print_usage()
     fprintf(stderr, "\nDATABASE OPTIONS\n");
     fprintf(stderr, "  %-20s %s\n", "-m, --clear-move", "clear the `last_move' builtin property on all objects");
     fprintf(stderr, "  %-20s %s\n", "-w, --waif-type", "convert waifs from the specified type (check with typeof(waif) in your old MOO)");
+    fprintf(stderr, "  %-20s %s\n", "-J, --jsonl", "write the database in JSONL format (the input format is detected)");
     fprintf(stderr, "  %-20s %s\n", "-f, --start-script", "file to load and pass to `#0:do_start_script()'");
     fprintf(stderr, "  %-20s %s\n", "-c, --start-line", "line to pass to `#0:do_start_script()'");
     fprintf(stderr, "\nDIRECTORY OPTIONS\n");
@@ -2003,6 +2004,7 @@ main(int argc, char **argv)
     const char *script_line = nullptr;
     int script_file_first = 0;
     int emergency = 0;
+    bool dump_jsonl = false;
     Var desc = Var::new_int(0);
 
 #ifdef USE_TLS
@@ -2039,6 +2041,7 @@ main(int argc, char **argv)
         {"start-line",      required_argument,  nullptr,            'c'},
         {"waif-type",       required_argument,  nullptr,            'w'},
         {"clear-move",      no_argument,        nullptr,            'm'},
+        {"jsonl",           no_argument,        nullptr,            'J'},
         {"outbound",        no_argument,        nullptr,            'o'},
         {"no-outbound",     no_argument,        nullptr,            'O'},
         {"no-ipv6",         no_argument,        nullptr,            '3'},
@@ -2054,7 +2057,7 @@ main(int argc, char **argv)
         {nullptr,           0,                  nullptr,              0}
     };
 
-    while ((c = getopt_long(argc, argv, "vel:f:c:w:moOt:4:6:p:r:k:i:x:h", long_options, &option_index)) != -1)
+    while ((c = getopt_long(argc, argv, "vel:f:c:w:mJoOt:4:6:p:r:k:i:x:h", long_options, &option_index)) != -1)
     {
         switch (c)
         {
@@ -2098,6 +2101,10 @@ main(int argc, char **argv)
 
             case 'm':                   /* --clear-move; clear all last_move properties and don't set new ones */
                 clear_last_move = true;
+                break;
+
+            case 'J':                   /* --jsonl; write the database in JSONL format */
+                dump_jsonl = true;
                 break;
 
             case 'o':                   /* --outbound; enable outbound network connections */
@@ -2237,6 +2244,10 @@ main(int argc, char **argv)
 	state.write_connections = write_active_connections;
 	state.read_connections = read_active_connections;
 	db->set_runtime_state(state);
+    }
+    if (dump_jsonl && !db->set_dump_format("jsonl")) {
+	fprintf(stderr, "This database backend cannot write JSONL dumps.\n");
+	exit(1);
     }
 
     if ((emergency && (script_file || script_line))

@@ -23,6 +23,7 @@
 #define WAIF_h
 
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #define WAIF_PROP_PREFIX	':'
@@ -60,6 +61,24 @@ class DbReader;
 class DbWriter;
 extern void write_waif(DbWriter&, Var);
 extern Var read_waif(DbReader&);
+
+/* For dump formats other than the text one (see write_waif() and
+ * read_waif()); bracketed by waif_before_saving()/waif_after_saving() and
+ * waif_before_loading()/waif_after_loading() as those are.
+ */
+struct WaifDump {
+    unsigned long index;
+    Objid _class;
+    Objid owner;
+    int length;					/* number of propdefs */
+    std::vector<std::pair<int, Var>> props;	/* non-clear (index, value),
+						 * values borrowed */
+};
+extern bool waif_dump(Waif *, WaifDump *);
+extern Var waif_undump_ref(unsigned index);
+extern Var waif_undump_begin(unsigned index, Objid _class, Objid owner);
+extern void waif_undump_finish(Var waif, int length,
+			       const std::vector<std::pair<int, Var>>& props);
 extern void free_waif_propdefs(WaifPropdefs *);
 extern void *waif_rename_propdef(void *, const char *, const char *);
 				/* Returns the propdefs to keep in place of

@@ -275,7 +275,7 @@ FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
     } else if (strcmp(s, "\n") != 0)
         return 0;
 
-    /* At the point at which we're reading anonymous v4_objects, we know
+    /* At the point at which we're reading anonymous objects, we know
      * we've already created all of the anonymous objects (they were
      * created from references in tasks, other objects or the list
      * of values pending finalization).
@@ -1122,36 +1122,43 @@ retryDumping:
 #endif
 
     success = 1;
-    if ((f = fopen(temp_name, "w")) != nullptr) {
-        DbWriter writer(f);
-        if (!write_db_file(writer, reason_names[reason])) {
-            log_perror("Trying to dump database");
-            fclose(f);
-            remove(temp_name);
-            if (reason == DUMP_CHECKPOINT) {
-                errlog("Abandoning checkpoint attempt ...\n");
-                success = 0;
-            } else {
-                int retry_interval = 60;
+    if ((f = fopen(temp_name, "w")) != 0) {
+	int written;
 
-                errlog("Waiting %" PRIdN " seconds and retrying dump ...\n",
-                       retry_interval);
-                timer_sleep(retry_interval);
-                goto retryDumping;
-            }
-        } else {
-            fflush(f);
-            fsync(fileno(f));
-            fclose(f);
-            oklog("%s on %s finished\n", reason_names[reason], temp_name);
-            if (reason != DUMP_PANIC) {
-                remove(dump_db_name);
-                if (rename(temp_name, dump_db_name) != 0) {
-                    log_perror("Renaming temporary dump file");
-                    success = 0;
-                }
-            }
-        }
+	if (dump_json)
+	    written = write_json_file(f, reason_names[reason]);
+	else {
+	    DbWriter writer(f);
+	    written = write_db_file(writer, reason_names[reason]);
+	}
+	if (!written) {
+	    log_perror("Trying to dump database");
+	    fclose(f);
+	    remove(temp_name);
+	    if (reason == DUMP_CHECKPOINT) {
+		errlog("Abandoning checkpoint attempt ...\n");
+		success = 0;
+	    } else {
+		int retry_interval = 60;
+
+		errlog("Waiting %d seconds and retrying dump ...\n",
+		       retry_interval);
+		timer_sleep(retry_interval);
+		goto retryDumping;
+	    }
+	} else {
+	    fflush(f);
+	    fsync(fileno(f));
+	    fclose(f);
+	    oklog("%s on %s finished\n", reason_names[reason], temp_name);
+	    if (reason != DUMP_PANIC) {
+		remove(dump_db_name);
+		if (rename(temp_name, dump_db_name) != 0) {
+		    log_perror("Renaming temporary dump file");
+		    success = 0;
+		}
+	    }
+	}
     } else {
         log_perror("Opening temporary dump file");
         success = 0;
@@ -1207,10 +1214,23 @@ FlatFileDatabase::load(void)
     str_intern_open(0);
 
     oklog("LOADING: %s\n", input_db_name);
-    DbReader reader(input_db);
-    if (!read_db_file(reader)) {
-        errlog("DB_LOAD: Cannot load database!\n");
-        return 0;
+
+    /* A JSONL dump starts with `{'; the text format with `**'. */
+    int c = fgetc(input_db);
+    int loaded;
+
+    if (c != EOF)
+	ungetc(c, input_db);
+    if (c == '{') {
+	oklog("LOADING: (JSONL format)\n");
+	loaded = read_json_file(input_db);
+    } else {
+	DbReader reader(input_db);
+	loaded = read_db_file(reader);
+    }
+    if (!loaded) {
+	errlog("DB_LOAD: Cannot load database!\n");
+	return 0;
     }
     oklog("LOADING: %s done, will dump new database on %s\n",
           input_db_name, dump_db_name);
@@ -1218,6 +1238,19 @@ FlatFileDatabase::load(void)
     str_intern_close();
 
     fclose(input_db);
+    return 1;
+}
+
+int
+FlatFileDatabase::set_dump_format(const char *format)
+{
+    if (!strcmp(format, "text"))
+	dump_json = false;
+    else if (!strcmp(format, "jsonl"))
+	dump_json = true;
+    else
+	return 0;
+
     return 1;
 }
 

@@ -219,6 +219,7 @@ set(src_CXXSRCS
     src/collection.cc
     src/crypto.cc
     src/flatfile_db_dump.cc
+    src/flatfile_db_json.cc
     src/dbio.cc
     src/flatfile_db_objects.cc
     src/flatfile_db_properties.cc

@@ -864,11 +864,16 @@ waif_before_saving()
     n_saved_waifs = 0;
 }
 
-void
-write_waif(DbWriter& out, Var v)
+/* Prepares W to be written to a dump.  If W has already been written in
+ * this dump, returns false and sets only D->index; the dump should then
+ * refer to that index.  Otherwise assigns W the next index and fills in D,
+ * whose property values are borrowed.  Must be called between
+ * waif_before_saving() and waif_after_saving().
+ */
+bool
+waif_dump(Waif *w, WaifDump *d)
 {
-    Waif *w = v.v.waif;
-    int index;
+    unsigned long index;
     Num i, len;
     unsigned long map[WAIF_MAPSZ];
     Var *val;
@@ -879,8 +884,8 @@ write_waif(DbWriter& out, Var v)
     index = w->waif_save_index;
     if (index < waif_count && saved_waifs[index] == w) {
         /* just refer to an old one */
-        out.printf("r %d\n.\n", index);    /* XXX 1.9 terminator*/
-        return;
+        d->index = index;
+        return false;
     }
 
     /* Has to be after the table check because in forked checkpoints
@@ -891,39 +896,58 @@ write_waif(DbWriter& out, Var v)
 
     /* Save the propval map info (for forked checkpoints we'll have to
      * clobber it before saving to stash the index).  Then allocate a
-     * table index for this waif and record it.
+     * table index for this waif and record it.  The table has to be
+     * up-to-date before any property value is written, because a value
+     * could refer back to this waif.
      */
     memcpy(map, w->map, sizeof(map));
     w->waif_save_index = index = n_saved_waifs++;
     saved_waifs[index] = w;
 
-    /* actually write this one!
-     */
-    out.printf("c %d\n", index);
-    out.write_objid(w->_class);
-    out.write_objid(w->owner);
+    d->index = index;
+    d->_class = w->_class;
+    d->owner = w->owner;
 
-    /* Write out all of the non-clear properties.  Don't rely on mapsize
+    /* Collect all of the non-clear properties.  Don't rely on mapsize
      * in output format so that it can be changed between dbsave/load
      * without ill effects.
      */
     len = w->propdefs ? w->propdefs->length : 0;
-    out.write_num(len);
+    d->length = len;
+    d->props.clear();
     val = w->propvals;
     for (i = 0; i < len; ++i) {
         if ((i < N_MAPPABLE_PROPS) ? PROP_MAPPED(map, i) :
-                val->type != TYPE_CLEAR) {
-            out.printf("%d\n", (int) i);
-            /* Look out!  This could recurse someday.  That's
-             * why the saved_waifs table has to be up-to-date
-             * at this point so if we come back here we write
-             * out a ref rather than another copy.
-             */
-            out.write_var(*val);
-        }
+                val->type != TYPE_CLEAR)
+            d->props.push_back(std::make_pair((int) i, *val));
         /* step through the propvals, different rule than above */
         if (i >= N_MAPPABLE_PROPS || PROP_MAPPED(map, i))
             ++val;
+    }
+    return true;
+}
+
+void
+write_waif(DbWriter& out, Var v)
+{
+    WaifDump d;
+
+    if (!waif_dump(v.v.waif, &d)) {
+        out.printf("r %d\n.\n", (int) d.index);    /* XXX 1.9 terminator*/
+        return;
+    }
+
+    out.printf("c %d\n", (int) d.index);
+    out.write_objid(d._class);
+    out.write_objid(d.owner);
+    out.write_num(d.length);
+    for (auto& p : d.props) {
+        out.printf("%d\n", p.first);
+        /* Look out!  This could recurse someday.  That's why
+         * waif_dump() records the waif before returning, so if we come
+         * back here we write out a ref rather than another copy.
+         */
+        out.write_var(p.second);
     }
     out.write_num(-1); /* our terminator */
     out.printf(".\n"); /* XXX 1.9 terminator? */
@@ -949,30 +973,30 @@ waif_before_loading()
     memset(saved_waifs, 0, size);
 }
 
+/* Returns a new reference to the waif that was given INDEX earlier in
+ * the dump being loaded.
+ */
 Var
-read_waif(DbReader& in)
+waif_undump_ref(unsigned index)
 {
     Var res;
-    char ref;
-    unsigned int index;
-    Waif *w;
-    Var packable[N_MAPPABLE_PROPS], *p, *q;
-    int i, cnt, size, cur, propdefs_length;
 
-    /* WAIFs are saved as _r_eferences or _c_reations.  The first
-     * occurance in a db should be a C, subsequent ones R.
-     */
-    in.scanf("%c %u\n", &ref, &index);
-    if (ref == 'r') {
-        (void) in.read_string();  /* XXX 1.9 terminator */
-        w = saved_waifs[index];
-        if (!w)
-            panic_moo("waif ref to unsaved waif!");
+    if (index >= n_saved_waifs || !saved_waifs[index])
+        panic_moo("waif ref to unsaved waif!");
 
-        res.type = TYPE_WAIF;
-        res.v.waif = w;
-        return var_ref(res);
-    }
+    res.type = TYPE_WAIF;
+    res.v.waif = saved_waifs[index];
+    return var_ref(res);
+}
+
+/* Creates the waif written with INDEX, without its property values, so
+ * that values loaded afterwards can refer to it.  Indexes must be loaded
+ * in order.  waif_undump_finish() supplies the values.
+ */
+Var
+waif_undump_begin(unsigned index, Objid _class, Objid owner)
+{
+    Var res;
 
     /* Extend the table by doubling its size if we've filled it.
      */
@@ -998,50 +1022,88 @@ read_waif(DbReader& in)
      */
     res.type = TYPE_WAIF;
     res.v.waif = (Waif *) mymalloc(sizeof(Waif), M_WAIF);
-    saved_waifs[waif_count++] = w = res.v.waif;
+    saved_waifs[waif_count++] = res.v.waif;
     res.v.waif->propdefs = nullptr;
-    res.v.waif->_class = in.read_objid();
-    res.v.waif->owner = in.read_objid();
-    for (i = 0; i < WAIF_MAPSZ; ++i)
+    res.v.waif->propvals = nullptr;
+    res.v.waif->_class = _class;
+    res.v.waif->owner = owner;
+    for (int i = 0; i < WAIF_MAPSZ; ++i)
         res.v.waif->map[i] = 0;
-    propdefs_length = in.read_num();
-    waif_class_count[res.v.waif->_class]++;
+    waif_class_count[_class]++;
 
-    /* Read propvals into the `packable' array until we run out of
-     * mappable props, then allocate the finished value array and
-     * start reading into there
+    return res;
+}
+
+/* Gives the waif made by waif_undump_begin() its property values: LENGTH
+ * is the number of property definitions it had when it was written, and
+ * PROPS the (index, value) pairs of its non-clear values, in increasing
+ * index order.  Takes ownership of the values.
+ */
+void
+waif_undump_finish(Var waif, int length, const std::vector<std::pair<int, Var>>& props)
+{
+    Waif *w = waif.v.waif;
+    int cnt = 0, size, i;
+    size_t k;
+    Var *q;
+
+    /* Mappable properties are packed at the front of the value array;
+     * the rest are stored in memory no matter what.
      */
-    cnt = 0;
-    p = packable;
-    while ((cur = in.read_num()) < N_MAPPABLE_PROPS && cur > -1) {
-        *p++ = in.read_var();
-        MAP_PROP(w->map, cur);
+    for (k = 0; k < props.size() && props[k].first < N_MAPPABLE_PROPS; k++)
         cnt++;
-    }
     size = cnt;
-    if (propdefs_length > N_MAPPABLE_PROPS)
-        size += propdefs_length - N_MAPPABLE_PROPS;
+    if (length > N_MAPPABLE_PROPS)
+        size += length - N_MAPPABLE_PROPS;
     w->propvals = (Var *)mymalloc(size * sizeof(Var), M_WAIF_XTRA);
-    for (p = packable, q = w->propvals, i = 0; i < cnt; ++i)
-        *q++ = *p++;
+    q = w->propvals;
+    for (k = 0; k < (size_t) cnt; k++) {
+        *q++ = props[k].second;
+        MAP_PROP(w->map, props[k].first);
+    }
 
-    /* Whew, finally got those.  Ok, the rest are stored in memory
-     * no matter what, so we've already allocated them and can read
-     * straight into the target array.  The disk db may still be
-     * sparse, however.
+    /* The dump may still be sparse here, so clear out the ones that
+     * weren't saved.
      */
     i = N_MAPPABLE_PROPS;
-    /* q from above */
-    if (cur >= 0) do {
-            /* clear out ones we didn't save */
-            for (; i < cur; ++i, ++q)
-                q->type = TYPE_CLEAR;
-            *q++ = in.read_var();
-            ++i;
-        } while ((cur = in.read_num()) >= 0);
-    /* clear out ones we didn't save */
-    for (; i < propdefs_length; ++i, ++q)
+    for (; k < props.size(); k++) {
+        for (; i < props[k].first; ++i, ++q)
+            q->type = TYPE_CLEAR;
+        *q++ = props[k].second;
+        ++i;
+    }
+    for (; i < length; ++i, ++q)
         q->type = TYPE_CLEAR;
+}
+
+Var
+read_waif(DbReader& in)
+{
+    char ref;
+    unsigned int index;
+    Var res;
+    int cur, propdefs_length;
+    std::vector<std::pair<int, Var>> props;
+
+    /* WAIFs are saved as _r_eferences or _c_reations.  The first
+     * occurance in a db should be a C, subsequent ones R.
+     */
+    in.scanf("%c %u\n", &ref, &index);
+    if (ref == 'r') {
+        (void) in.read_string();  /* XXX 1.9 terminator */
+        return waif_undump_ref(index);
+    }
+
+    Objid _class = in.read_objid();
+    Objid owner = in.read_objid();
+    res = waif_undump_begin(index, _class, owner);
+    propdefs_length = in.read_num();
+
+    while ((cur = in.read_num()) >= 0) {
+        Var v = in.read_var();
+        props.push_back(std::make_pair(cur, v));
+    }
+    waif_undump_finish(res, propdefs_length, props);
 
     (void) in.read_string();  /* XXX 1.9 terminator */
 
