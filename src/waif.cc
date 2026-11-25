@@ -93,14 +93,6 @@ ref_waif_propdefs(WaifPropdefs *wpd)
  * to do that, modify this function to leave waif_propdefs untouched
  * if it can, to avoid triggering propval remapping
  */
-static int
-collect_waif_propdef(void *data, const char *name)
-{
-    if (name[0] == WAIF_PROP_PREFIX)
-        ((std::vector<const char *> *) data)->push_back(name);
-    return 0;
-}
-
 static void
 gen_waif_propdefs(Objid _class)
 {
@@ -110,8 +102,14 @@ gen_waif_propdefs(Objid _class)
     std::vector<const char *> names;
 
     ancestors = db->ancestors(Var::new_obj(_class), true);
-    FOR_EACH(ancestor, ancestors, x, c)
-        db->for_all_propdefs(ancestor, collect_waif_propdef, &names);
+    FOR_EACH(ancestor, ancestors, x, c) {
+        Var pnames = db->all_propdef_names(ancestor), pname;
+        int y, d;
+        FOR_EACH(pname, pnames, y, d)
+            if (pname.v.str[0] == WAIF_PROP_PREFIX)
+                names.push_back(str_ref(pname.v.str));
+        free_var(pnames);
+    }
     cnt = names.size();
 
     wpd = (WaifPropdefs *) mymalloc(sizeof(WaifPropdefs) +
@@ -122,7 +120,7 @@ gen_waif_propdefs(Objid _class)
     wpd->refcount = 1;
     wpd->length = cnt;
     for (int i = 0; i < cnt; ++i) {
-        wpd->defs[i].name = str_ref(names[i]);
+        wpd->defs[i].name = names[i];   /* takes the reference */
         wpd->defs[i].hash = str_hash(names[i]);
     }
     db->set_waif_propdefs(_class, wpd);

@@ -776,21 +776,13 @@ move_to_nothing(Objid oid)
     return 0;
 }
 
-static int
-first_proc(void *data, Objid oid)
-{
-    Objid *oidp = (Objid *)data;
-
-    *oidp = oid;
-    return 1;
-}
-
+/* Returns the first object in LIST (consuming it), or NOTHING. */
 static Objid
-get_first(Objid oid, int (Database::*for_all) (Objid, int (*)(void *, Objid), void *))
+get_first(Var list)
 {
-    Objid result = NOTHING;
+    Objid result = listlength(list) > 0 ? list.v.list[1].v.obj : NOTHING;
 
-    (db->*for_all)(oid, first_proc, &result);
+    free_var(list);
 
     return result;
 }
@@ -864,7 +856,7 @@ moving_contents:
                 Objid c, oid = obj.v.obj;
                 Var child;
 
-                while ((c = get_first(oid, &Database::for_all_contents)) != NOTHING)
+                while ((c = get_first(db->object_contents(oid))) != NOTHING)
                     if (move_to_nothing(c))
                         return make_call_pack(2, data);
 
