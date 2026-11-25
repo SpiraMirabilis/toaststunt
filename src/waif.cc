@@ -25,7 +25,7 @@
 #include "streams.h"
 #include "utils.h"
 #include "db_private.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "waif.h"
 #include <string.h>
 #include "list.h"       // FOR_EACH
@@ -871,7 +871,7 @@ waif_before_saving()
 }
 
 void
-write_waif(Var v)
+write_waif(DbWriter& out, Var v)
 {
     Waif *w = v.v.waif;
     int index;
@@ -885,7 +885,7 @@ write_waif(Var v)
     index = w->waif_save_index;
     if (index < waif_count && saved_waifs[index] == w) {
         /* just refer to an old one */
-        dbio_printf("r %d\n.\n", index);    /* XXX 1.9 terminator*/
+        out.printf("r %d\n.\n", index);    /* XXX 1.9 terminator*/
         return;
     }
 
@@ -905,34 +905,34 @@ write_waif(Var v)
 
     /* actually write this one!
      */
-    dbio_printf("c %d\n", index);
-    dbio_write_objid(w->_class);
-    dbio_write_objid(w->owner);
+    out.printf("c %d\n", index);
+    out.write_objid(w->_class);
+    out.write_objid(w->owner);
 
     /* Write out all of the non-clear properties.  Don't rely on mapsize
      * in output format so that it can be changed between dbsave/load
      * without ill effects.
      */
     len = w->propdefs ? w->propdefs->length : 0;
-    dbio_write_num(len);
+    out.write_num(len);
     val = w->propvals;
     for (i = 0; i < len; ++i) {
         if ((i < N_MAPPABLE_PROPS) ? PROP_MAPPED(map, i) :
                 val->type != TYPE_CLEAR) {
-            dbio_printf("%d\n", i);
+            out.printf("%d\n", i);
             /* Look out!  This could recurse someday.  That's
              * why the saved_waifs table has to be up-to-date
              * at this point so if we come back here we write
              * out a ref rather than another copy.
              */
-            dbio_write_var(*val);
+            out.write_var(*val);
         }
         /* step through the propvals, different rule than above */
         if (i >= N_MAPPABLE_PROPS || PROP_MAPPED(map, i))
             ++val;
     }
-    dbio_write_num(-1); /* our terminator */
-    dbio_printf(".\n"); /* XXX 1.9 terminator? */
+    out.write_num(-1); /* our terminator */
+    out.printf(".\n"); /* XXX 1.9 terminator? */
 }
 
 void
@@ -956,7 +956,7 @@ waif_before_loading()
 }
 
 Var
-read_waif()
+read_waif(DbReader& in)
 {
     Var res;
     char ref;
@@ -968,9 +968,9 @@ read_waif()
     /* WAIFs are saved as _r_eferences or _c_reations.  The first
      * occurance in a db should be a C, subsequent ones R.
      */
-    dbio_scanf("%c %u\n", &ref, &index);
+    in.scanf("%c %u\n", &ref, &index);
     if (ref == 'r') {
-        (void) dbio_read_string();  /* XXX 1.9 terminator */
+        (void) in.read_string();  /* XXX 1.9 terminator */
         w = saved_waifs[index];
         if (!w)
             panic_moo("waif ref to unsaved waif!");
@@ -1006,11 +1006,11 @@ read_waif()
     res.v.waif = (Waif *) mymalloc(sizeof(Waif), M_WAIF);
     saved_waifs[waif_count++] = w = res.v.waif;
     res.v.waif->propdefs = nullptr;
-    res.v.waif->_class = dbio_read_objid();
-    res.v.waif->owner = dbio_read_objid();
+    res.v.waif->_class = in.read_objid();
+    res.v.waif->owner = in.read_objid();
     for (i = 0; i < WAIF_MAPSZ; ++i)
         res.v.waif->map[i] = 0;
-    propdefs_length = dbio_read_num();
+    propdefs_length = in.read_num();
     waif_class_count[res.v.waif->_class]++;
 
     /* Read propvals into the `packable' array until we run out of
@@ -1019,8 +1019,8 @@ read_waif()
      */
     cnt = 0;
     p = packable;
-    while ((cur = dbio_read_num()) < N_MAPPABLE_PROPS && cur > -1) {
-        *p++ = dbio_read_var();
+    while ((cur = in.read_num()) < N_MAPPABLE_PROPS && cur > -1) {
+        *p++ = in.read_var();
         MAP_PROP(w->map, cur);
         cnt++;
     }
@@ -1042,14 +1042,14 @@ read_waif()
             /* clear out ones we didn't save */
             for (; i < cur; ++i, ++q)
                 q->type = TYPE_CLEAR;
-            *q++ = dbio_read_var();
+            *q++ = in.read_var();
             ++i;
-        } while ((cur = dbio_read_num()) >= 0);
+        } while ((cur = in.read_num()) >= 0);
     /* clear out ones we didn't save */
     for (; i < propdefs_length; ++i, ++q)
         q->type = TYPE_CLEAR;
 
-    (void) dbio_read_string();  /* XXX 1.9 terminator */
+    (void) in.read_string();  /* XXX 1.9 terminator */
 
     return res;
 }

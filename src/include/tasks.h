@@ -108,8 +108,11 @@ extern Var finished_tasks;
 #endif
 extern std::mutex task_queue_mutex;
 
-extern void write_task_queue(void);
-extern int read_task_queue(void);
+class DbReader;
+class DbWriter;
+
+extern void write_task_queue(DbWriter&);
+extern int read_task_queue(DbReader&);
 
 extern db_verb_handle find_verb_for_programming(Objid player,
 						const char *verbref,

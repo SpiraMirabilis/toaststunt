@@ -26,6 +26,7 @@
 #include "list.h"
 #include "match.h"
 #include "parse_cmd.h"
+#include "preps.h"
 #include "storage.h"
 #include "structures.h"
 #include "utils.h"
@@ -195,14 +196,14 @@ finish_specials:
      * look for a preposition
      */
     if (argc > 1) {
-        pc.prep = db_find_prep(argc - 1, argv + 1, &pstart, &pend);
-        if (pc.prep == PREP_NONE) {
-            pstart = argc;
-            pend = argc;
-        } else {
-            pstart++;
-            pend++;
-        }
+	pc.prep = find_prep(argc - 1, argv + 1, &pstart, &pend);
+	if (pc.prep == PREP_NONE) {
+	    pstart = argc;
+	    pend = argc;
+	} else {
+	    pstart++;
+	    pend++;
+	}
     } else {
         pc.prep = PREP_NONE;
         pstart = argc;

@@ -219,12 +219,13 @@ set(src_CXXSRCS
     src/collection.cc
     src/crypto.cc
     src/db_file.cc
-    src/db_io.cc
+    src/dbio.cc
     src/db_objects.cc
     src/db_properties.cc
     src/db_verbs.cc
     src/decompile.cc
     src/disassemble.cc
+    src/preps.cc
     src/eval_env.cc
     src/eval_vm.cc
     src/exec.cc

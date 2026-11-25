@@ -26,7 +26,7 @@
 
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #ifdef ENABLE_GC
 #include "garbage.h"
 #endif

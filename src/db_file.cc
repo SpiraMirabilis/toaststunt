@@ -27,7 +27,7 @@
 #include "collection.h"
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "db_private.h"
 #include "list.h"
 #include "log.h"
@@ -48,7 +48,6 @@ static int dump_generation = 0;
 static const char *header_format_string
     = "** LambdaMOO Database, Format Version %u **\n";
 
-DB_Version dbio_input_version;
 
 
 /*********** Format version 4 support ***********/
@@ -153,73 +152,71 @@ dbv4_count_properties(Objid oid)
  * replaced.
  *
  * dbpriv_new_propdef
- * dbpriv_build_prep_table
  * db_verb_definer
  * db_verb_names
  * db_set_verb_program
  * dbpriv_set_all_users
  * db_all_users
- * dbpriv_dbio_failed
- * dbpriv_set_dbio_output
- * dbpriv_set_dbio_input
+ * dbio_failed
+ * DbReader / DbWriter
  */
 
 /*********** Verb and property I/O ***********/
 
 static void
-read_verbdef(Verbdef * v)
+read_verbdef(DbReader& r, Verbdef * v)
 {
-    v->name = dbio_read_string_intern();
-    v->owner = dbio_read_objid();
-    v->perms = dbio_read_num();
-    v->prep = dbio_read_num();
+    v->name = r.read_string_intern();
+    v->owner = r.read_objid();
+    v->perms = r.read_num();
+    v->prep = r.read_num();
     v->next = nullptr;
     v->program = nullptr;
 }
 
 static void
-write_verbdef(Verbdef * v)
+write_verbdef(DbWriter& w, Verbdef * v)
 {
-    dbio_write_string(v->name);
-    dbio_write_objid(v->owner);
-    dbio_write_num(v->perms);
-    dbio_write_num(v->prep);
+    w.write_string(v->name);
+    w.write_objid(v->owner);
+    w.write_num(v->perms);
+    w.write_num(v->prep);
 }
 
 static Propdef
-read_propdef(void)
+read_propdef(DbReader& r)
 {
-    const char *name = dbio_read_string_intern();
+    const char *name = r.read_string_intern();
     return dbpriv_new_propdef(name);
 }
 
 static void
-write_propdef(Propdef * p)
+write_propdef(DbWriter& w, Propdef * p)
 {
-    dbio_write_string(p->name);
+    w.write_string(p->name);
 }
 
 static void
-read_propval(Pval * p)
+read_propval(DbReader& r, Pval * p)
 {
-    p->var = dbio_read_var();
-    p->owner = dbio_read_objid();
-    p->perms = dbio_read_num();
+    p->var = r.read_var();
+    p->owner = r.read_objid();
+    p->perms = r.read_num();
 }
 
 static void
-write_propval(Pval * p)
+write_propval(DbWriter& w, Pval * p)
 {
-    dbio_write_var(p->var);
-    dbio_write_objid(p->owner);
-    dbio_write_num(p->perms);
+    w.write_var(p->var);
+    w.write_objid(p->owner);
+    w.write_num(p->perms);
 }
 
 
 /*********** Object I/O ***********/
 
 static int
-v4_read_object(void)
+v4_read_object(DbReader& r)
 {
     Objid oid;
     Object4 *o;
@@ -228,9 +225,9 @@ v4_read_object(void)
     Verbdef *v, **prevv;
     int nprops;
 
-    if (dbio_scanf("#%" SCNdN, &oid) != 1 || oid != dbv4_last_used_objid() + 1)
+    if (r.scanf("#%" SCNdN, &oid) != 1 || oid != dbv4_last_used_objid() + 1)
         return 0;
-    dbio_read_line(s, sizeof(s));
+    r.read_line(s, sizeof(s));
 
     if (strcmp(s, " recycled\n") == 0) {
         dbv4_new_recycled_object();
@@ -239,25 +236,25 @@ v4_read_object(void)
         return 0;
 
     o = dbv4_new_object();
-    o->name = dbio_read_string_intern();
-    (void) dbio_read_string();  /* discard old handles string */
-    o->flags = dbio_read_num();
+    o->name = r.read_string_intern();
+    (void) r.read_string();  /* discard old handles string */
+    o->flags = r.read_num();
 
-    o->owner = dbio_read_objid();
+    o->owner = r.read_objid();
 
-    o->location = dbio_read_objid();
-    o->contents = dbio_read_objid();
-    o->next = dbio_read_objid();
+    o->location = r.read_objid();
+    o->contents = r.read_objid();
+    o->next = r.read_objid();
 
-    o->parent = dbio_read_objid();
-    o->child = dbio_read_objid();
-    o->sibling = dbio_read_objid();
+    o->parent = r.read_objid();
+    o->child = r.read_objid();
+    o->sibling = r.read_objid();
 
     o->verbdefs = nullptr;
     prevv = &(o->verbdefs);
-    for (i = dbio_read_num(); i > 0; i--) {
+    for (i = r.read_num(); i > 0; i--) {
         v = (Verbdef *)mymalloc(sizeof(Verbdef), M_VERBDEF);
-        read_verbdef(v);
+        read_verbdef(r, v);
         *prevv = v;
         prevv = &(v->next);
     }
@@ -265,12 +262,12 @@ v4_read_object(void)
     o->propdefs.cur_length = 0;
     o->propdefs.max_length = 0;
     o->propdefs.l = nullptr;
-    if ((i = dbio_read_num()) != 0) {
+    if ((i = r.read_num()) != 0) {
         o->propdefs.l = (Propdef *)mymalloc(i * sizeof(Propdef), M_PROPDEF);
         o->propdefs.cur_length = i;
         o->propdefs.max_length = i;
         for (i = 0; i < o->propdefs.cur_length; i++) {
-            o->propdefs.l[i] = read_propdef();
+            o->propdefs.l[i] = read_propdef(r);
 #define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name, #property) ||
             if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
                 oklog("DB_WARNING: Property #%" PRIdN ".%s has a reserved name\n", o->id, o->propdefs.l[i].name);
@@ -278,21 +275,21 @@ v4_read_object(void)
         }
     }
 
-    nprops = dbio_read_num();
+    nprops = r.read_num();
     if (nprops)
         o->propval = (Pval *)mymalloc(nprops * sizeof(Pval), M_PVAL);
     else
         o->propval = nullptr;
 
     for (i = 0; i < nprops; i++) {
-        read_propval(o->propval + i);
+        read_propval(r, o->propval + i);
     }
 
     return 1;
 }
 
 static int
-ng_read_object(int anonymous)
+ng_read_object(DbReader& r, int anonymous)
 {
     Objid oid;
     Object *o;
@@ -301,9 +298,9 @@ ng_read_object(int anonymous)
     Verbdef *v, **prevv;
     int nprops;
 
-    if (dbio_scanf("#%" SCNdN, &oid) != 1)
+    if (r.scanf("#%" SCNdN, &oid) != 1)
         return 0;
-    dbio_read_line(s, sizeof(s));
+    r.read_line(s, sizeof(s));
 
     if (strcmp(s, " recycled\n") == 0) {
         dbpriv_new_recycled_object();
@@ -323,26 +320,26 @@ ng_read_object(int anonymous)
         o = dbpriv_new_object(-1);
     }
 
-    o->name = dbio_read_string_intern();
-    o->flags = dbio_read_num();
+    o->name = r.read_string_intern();
+    o->flags = r.read_num();
 
-    o->owner = dbio_read_objid();
+    o->owner = r.read_objid();
 
-    o->location = dbio_read_var();
+    o->location = r.read_var();
 
-    if (dbio_input_version >= DBV_Last_Move)
+    if (r.version() >= DBV_Last_Move)
         if (clear_last_move) {
-            dbio_read_var();
+            r.read_var();
             o->last_move = var_ref(zero);
         } else {
-            o->last_move = dbio_read_var();
+            o->last_move = r.read_var();
         }
     else
         o->last_move = new_map();
 
-    o->contents = dbio_read_var();
+    o->contents = r.read_var();
 
-    o->parents = dbio_read_var();
+    o->parents = r.read_var();
 
     if (anonymous) {
         /* Update the anonymous object map. */
@@ -356,13 +353,13 @@ ng_read_object(int anonymous)
                     dbpriv_add_anon(parent.v.obj, o);
     }
 
-    o->children = dbio_read_var();
+    o->children = r.read_var();
 
     o->verbdefs = nullptr;
     prevv = &(o->verbdefs);
-    for (i = dbio_read_num(); i > 0; i--) {
+    for (i = r.read_num(); i > 0; i--) {
         v = (Verbdef *)mymalloc(sizeof(Verbdef), M_VERBDEF);
-        read_verbdef(v);
+        read_verbdef(r, v);
         *prevv = v;
         prevv = &(v->next);
     }
@@ -370,12 +367,12 @@ ng_read_object(int anonymous)
     o->propdefs.cur_length = 0;
     o->propdefs.max_length = 0;
     o->propdefs.l = nullptr;
-    if ((i = dbio_read_num()) != 0) {
+    if ((i = r.read_num()) != 0) {
         o->propdefs.l = (Propdef *)mymalloc(i * sizeof(Propdef), M_PROPDEF);
         o->propdefs.cur_length = i;
         o->propdefs.max_length = i;
         for (i = 0; i < o->propdefs.cur_length; i++) {
-            o->propdefs.l[i] = read_propdef();
+            o->propdefs.l[i] = read_propdef(r);
 #define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name, #property) ||
             if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
                 oklog("DB_WARNING: Property #%" PRIdN ".%s has a reserved name\n", o->id, o->propdefs.l[i].name);
@@ -383,21 +380,21 @@ ng_read_object(int anonymous)
         }
     }
 
-    o->nval = nprops = dbio_read_num();
+    o->nval = nprops = r.read_num();
     if (nprops)
         o->propval = (Pval *)mymalloc(nprops * sizeof(Pval), M_PVAL);
     else
         o->propval = nullptr;
 
     for (i = 0; i < nprops; i++) {
-        read_propval(o->propval + i);
+        read_propval(r, o->propval + i);
     }
 
     return 1;
 }
 
 static void
-ng_write_object(Objid oid)
+ng_write_object(DbWriter& w, Objid oid)
 {
     Object *o;
     Verbdef *v;
@@ -405,39 +402,39 @@ ng_write_object(Objid oid)
     int nverbdefs, nprops;
 
     if (!valid(oid)) {
-        dbio_printf("#% " PRIdN " recycled\n", oid);
+        w.printf("#% " PRIdN " recycled\n", oid);
         return;
     }
     o = dbpriv_find_object(oid);
 
-    dbio_printf("#%" PRIdN "\n", oid);
-    dbio_write_string(o->name);
-    dbio_write_num(o->flags);
+    w.printf("#%" PRIdN "\n", oid);
+    w.write_string(o->name);
+    w.write_num(o->flags);
 
-    dbio_write_objid(o->owner);
+    w.write_objid(o->owner);
 
-    dbio_write_var(o->location);
-    dbio_write_var(o->last_move);
-    dbio_write_var(o->contents);
+    w.write_var(o->location);
+    w.write_var(o->last_move);
+    w.write_var(o->contents);
 
-    dbio_write_var(o->parents);
-    dbio_write_var(o->children);
+    w.write_var(o->parents);
+    w.write_var(o->children);
 
     for (v = o->verbdefs, nverbdefs = 0; v; v = v->next)
         nverbdefs++;
 
-    dbio_write_num(nverbdefs);
+    w.write_num(nverbdefs);
     for (v = o->verbdefs; v; v = v->next)
-        write_verbdef(v);
+        write_verbdef(w, v);
 
-    dbio_write_num(o->propdefs.cur_length);
+    w.write_num(o->propdefs.cur_length);
     for (i = 0; i < o->propdefs.cur_length; i++)
-        write_propdef(&o->propdefs.l[i]);
+        write_propdef(w, &o->propdefs.l[i]);
 
     nprops = o->nval;
-    dbio_write_num(nprops);
+    w.write_num(nprops);
     for (i = 0; i < nprops; i++)
-        write_propval(o->propval + i);
+        write_propval(w, o->propval + i);
 }
 
 
@@ -835,7 +832,7 @@ fmt_verb_name(void *data)
 }
 
 static int
-read_db_file(void)
+read_db_file(DbReader& r)
 {
     Objid oid;
     Var user_list;
@@ -845,12 +842,14 @@ read_db_file(void)
 
     waif_before_loading();
 
-    if (dbio_scanf(header_format_string, &dbio_input_version) != 1)
-        dbio_input_version = DBV_Prehistory;
+    unsigned version;
+    if (r.scanf(header_format_string, &version) != 1)
+        version = DBV_Prehistory;
+    r.set_version((DB_Version) version);
 
-    if (!check_db_version(dbio_input_version)) {
-        errlog("READ_DB_FILE: Unknown DB version number: %" PRIdN "\n",
-               dbio_input_version);
+    if (!check_db_version(r.version())) {
+        errlog("READ_DB_FILE: Unknown DB version number: %d\n",
+               (int) r.version());
         return 0;
     }
 
@@ -860,15 +859,15 @@ read_db_file(void)
      * says that suppressed assignments are not counted in determining
      * the returned value of `scanf'...
      */
-    if (DBV_Anon > dbio_input_version) {
-        if (dbio_scanf("%" SCNdN "\n%" SCNdN "\n%" SCNdN "\n%" SCNdN "\n",
+    if (DBV_Anon > r.version()) {
+        if (r.scanf("%" SCNdN "\n%" SCNdN "\n%" SCNdN "\n%" SCNdN "\n",
                        &nobjs, &nprogs, &dummy, &nusers) != 4) {
             errlog("READ_DB_FILE: Bad header\n");
             return 0;
         }
     }
     else {
-        if (dbio_scanf("%" SCNdN "\n", &nusers) != 1) {
+        if (r.scanf("%" SCNdN "\n", &nusers) != 1) {
             errlog("READ_DB_FILE: Bad number of users\n");
             return 0;
         }
@@ -877,27 +876,27 @@ read_db_file(void)
     user_list = new_list(nusers);
     for (i = 1; i <= nusers; i++) {
         user_list.v.list[i].type = TYPE_OBJ;
-        user_list.v.list[i].v.obj = dbio_read_objid();
+        user_list.v.list[i].v.obj = r.read_objid();
     }
     dbpriv_set_all_users(user_list);
 
-    if (DBV_Anon <= dbio_input_version) {
+    if (DBV_Anon <= r.version()) {
         oklog("LOADING: Reading values pending finalization ...\n");
-        if (!read_values_pending_finalization()) {
+        if (!read_values_pending_finalization(r)) {
             errlog("READ_DB_FILE: Can't read values pending finalization.\n");
             return 0;
         }
     }
 
-    if (DBV_Anon <= dbio_input_version) {
+    if (DBV_Anon <= r.version()) {
         oklog("LOADING: Reading forked and suspended tasks ...\n");
-        if (!read_task_queue()) {
+        if (!read_task_queue(r)) {
             errlog("READ_DB_FILE: Can't read task queue.\n");
             return 0;
         }
 
         oklog("LOADING: Reading list of formerly active connections ...\n");
-        if (!read_active_connections()) {
+        if (!read_active_connections(r)) {
             errlog("DB_READ: Can't read active connections.\n");
             return 0;
         }
@@ -906,8 +905,8 @@ read_db_file(void)
     /* First, read the permanent objects.  Then, read successive
      * iterations of anonymous objects.
      */
-    if (DBV_Anon <= dbio_input_version) {
-        if (dbio_scanf("%" SCNdN "\n", &nobjs) != 1) {
+    if (DBV_Anon <= r.version()) {
+        if (r.scanf("%" SCNdN "\n", &nobjs) != 1) {
             errlog("READ_DB_FILE: Bad object count\n");
             return 0;
         }
@@ -915,14 +914,14 @@ read_db_file(void)
 
     oklog("LOADING: Reading %" PRIdN " object%s ...\n", nobjs, nobjs > 1 ? "s" : "");
     for (i = 1; i <= nobjs; i++) {
-        if (DBV_NextGen > dbio_input_version) {
-            if (!v4_read_object()) {
+        if (DBV_NextGen > r.version()) {
+            if (!v4_read_object(r)) {
                 errlog("READ_DB_FILE: Bad object #%" PRIdN ".\n", i - 1);
                 return 0;
             }
         }
         else {
-            if (!ng_read_object(0)) {
+            if (!ng_read_object(r, 0)) {
                 errlog("READ_DB_FILE: Bad object #%" PRIdN ".\n", i - 1);
                 return 0;
             }
@@ -931,9 +930,9 @@ read_db_file(void)
             oklog("LOADING: Done reading %" PRIdN " object%s ...\n", i, i > 1 ? "s" : "");
     }
 
-    if (DBV_Anon <= dbio_input_version) {
+    if (DBV_Anon <= r.version()) {
         while (1) {
-            if (dbio_scanf("%" SCNdN "\n", &nobjs) != 1) {
+            if (r.scanf("%" SCNdN "\n", &nobjs) != 1) {
                 errlog("READ_DB_FILE: Bad object count header\n");
                 return 0;
             }
@@ -941,7 +940,7 @@ read_db_file(void)
                 break;
             oklog("LOADING: Reading %" PRIdN " object%s ...\n", nobjs, nobjs > 1 ? "s" : "");
             for (i = 1; i <= nobjs; i++) {
-                if (!ng_read_object(1)) {
+                if (!ng_read_object(r, 1)) {
                     errlog("READ_DB_FILE: Bad object #%" PRIdN ".\n", i - 1);
                     return 0;
                 }
@@ -951,7 +950,7 @@ read_db_file(void)
         }
     }
 
-    if (DBV_NextGen > dbio_input_version) {
+    if (DBV_NextGen > r.version()) {
         if (!v4_validate_hierarchies()) {
             errlog("READ_DB_FILE: Errors in object hierarchies.\n");
             return 0;
@@ -964,15 +963,15 @@ read_db_file(void)
         }
     }
 
-    if (DBV_NextGen > dbio_input_version) {
+    if (DBV_NextGen > r.version()) {
         if (!v4_upgrade_objects()) {
             errlog("READ_DB_FILE: Errors upgrading objects.\n");
             return 0;
         }
     }
 
-    if (DBV_Anon <= dbio_input_version) {
-        if (dbio_scanf("%" SCNdN "\n", &nprogs) != 1) {
+    if (DBV_Anon <= r.version()) {
+        if (r.scanf("%" SCNdN "\n", &nprogs) != 1) {
             errlog("READ_DB_FILE: Bad verb count header\n");
             return 0;
         }
@@ -980,7 +979,7 @@ read_db_file(void)
 
     oklog("LOADING: Reading %" PRIdN " MOO verb program%s ...\n", nprogs, nprogs > 1 ? "s" : "");
     for (i = 1; i <= nprogs; i++) {
-        if (dbio_scanf("#%" SCNdN ":%" SCNdN "\n", &oid, &vnum) != 2) {
+        if (r.scanf("#%" SCNdN ":%" SCNdN "\n", &oid, &vnum) != 2) {
             errlog("READ_DB_FILE: Bad program header, i = %" PRIdN ".\n", i);
             return 0;
         }
@@ -993,7 +992,7 @@ read_db_file(void)
             errlog("READ_DB_FILE: Unknown verb index: #%" PRIdN ":%" PRIdN ".\n", oid, vnum);
             return 0;
         }
-        program = dbio_read_program(dbio_input_version, fmt_verb_name, &h);
+        program = r.read_program(r.version(), fmt_verb_name, &h);
         if (!program) {
             errlog("READ_DB_FILE: Unparsable program #%" PRIdN ":%" PRIdN ".\n", oid, vnum);
             return 0;
@@ -1003,15 +1002,15 @@ read_db_file(void)
             oklog("LOADING: Done reading %" PRIdN " verb program%s ...\n", i, i > 1 ? "s" : "");
     }
 
-    if (DBV_Anon > dbio_input_version) {
+    if (DBV_Anon > r.version()) {
         oklog("LOADING: Reading forked and suspended tasks ...\n");
-        if (!read_task_queue()) {
+        if (!read_task_queue(r)) {
             errlog("READ_DB_FILE: Can't read task queue.\n");
             return 0;
         }
 
         oklog("LOADING: Reading list of formerly active connections ...\n");
-        if (!read_active_connections()) {
+        if (!read_active_connections(r)) {
             errlog("DB_READ: Can't read active connections.\n");
             return 0;
         }
@@ -1028,7 +1027,7 @@ read_db_file(void)
 /*********** File-level Output ***********/
 
 static int
-write_db_file(const char *reason)
+write_db_file(DbWriter& w, const char *reason)
 {
     Objid oid;
     Objid last_oid = db_last_used_objid(), max_oid = -1;
@@ -1040,30 +1039,30 @@ write_db_file(const char *reason)
 
     try {
         waif_before_saving();
-        dbio_printf(header_format_string, current_db_version);
+        w.printf(header_format_string, current_db_version);
 
         user_list = db_all_users();
 
-        dbio_printf("%" PRIdN "\n", listlength(user_list));
+        w.printf("%" PRIdN "\n", listlength(user_list));
 
         for (i = 1; i <= user_list.v.list[0].v.num; i++)
-            dbio_write_objid(user_list.v.list[i].v.obj);
+            w.write_objid(user_list.v.list[i].v.obj);
 
         oklog("%s: Writing values pending finalization ...\n", reason);
-        write_values_pending_finalization();
+        write_values_pending_finalization(w);
 
         oklog("%s: Writing forked and suspended tasks ...\n", reason);
-        write_task_queue();
+        write_task_queue(w);
 
         oklog("%s: Writing list of formerly active connections ...\n", reason);
-        write_active_connections();
+        write_active_connections(w);
 
         while (last_oid > max_oid) {
-            dbio_printf("%" PRIdN "\n", last_oid - max_oid);
+            w.printf("%" PRIdN "\n", last_oid - max_oid);
 
             oklog("%s: Writing %" PRIdN " objects ...\n", reason, last_oid - max_oid);
             for (oid = max_oid + 1; oid <= last_oid; oid++) {
-                ng_write_object(oid);
+                ng_write_object(w, oid);
                 if ((oid + 1) % 10000 == 0 || oid == last_oid)
                     oklog("%s: Done writing %" PRIdN " objects ...\n", reason, oid + 1);
             }
@@ -1071,7 +1070,7 @@ write_db_file(const char *reason)
             last_oid = db_last_used_objid();
         }
 
-        dbio_printf("%" PRIdN "\n", 0);
+        w.printf("%" PRIdN "\n", (Num) 0);
 
         for (oid = 0; oid <= max_oid; oid++) {
             if (valid(oid))
@@ -1080,7 +1079,7 @@ write_db_file(const char *reason)
                         nprogs++;
         }
 
-        dbio_printf("%" PRIdN "\n", nprogs);
+        w.printf("%" PRIdN "\n", (Num) nprogs);
 
         oklog("%s: Writing %" PRIdN " MOO verb programs ...\n", reason, nprogs);
         for (i = 0, oid = 0; oid <= max_oid; oid++) {
@@ -1088,8 +1087,8 @@ write_db_file(const char *reason)
                 int vcount = 0;
                 for (v = dbpriv_find_object(oid)->verbdefs; v; v = v->next) {
                     if (v->program) {
-                        dbio_printf("#%" PRIdN ":%" PRIdN "\n", oid, vcount);
-                        dbio_write_program(v->program);
+                        w.printf("#%" PRIdN ":%" PRIdN "\n", oid, (Num) vcount);
+                        w.write_program(v->program);
                         if (++i % 5000 == 0 || i == nprogs)
                             oklog("%s: Done writing %" PRIdN " verb programs ...\n",
                                   reason, i);
@@ -1100,7 +1099,7 @@ write_db_file(const char *reason)
         }
         waif_after_saving();
     }
-    catch (dbpriv_dbio_failed& exception) {
+    catch (dbio_failed& exception) {
         success = 0;
     }
 
@@ -1157,8 +1156,8 @@ retryDumping:
 
     success = 1;
     if ((f = fopen(temp_name, "w")) != nullptr) {
-        dbpriv_set_dbio_output(f);
-        if (!write_db_file(reason_names[reason])) {
+        DbWriter writer(f);
+        if (!write_db_file(writer, reason_names[reason])) {
             log_perror("Trying to dump database");
             fclose(f);
             remove(temp_name);
@@ -1232,7 +1231,6 @@ db_initialize(int *pargc, char ***pargv)
         return 0;
     }
     input_db = f;
-    dbpriv_build_prep_table();
 
     return 1;
 }
@@ -1240,12 +1238,11 @@ db_initialize(int *pargc, char ***pargv)
 int
 db_load(void)
 {
-    dbpriv_set_dbio_input(input_db);
-
     str_intern_open(0);
 
     oklog("LOADING: %s\n", input_db_name);
-    if (!read_db_file()) {
+    DbReader reader(input_db);
+    if (!read_db_file(reader)) {
         errlog("DB_LOAD: Cannot load database!\n");
         return 0;
     }
