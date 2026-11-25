@@ -56,6 +56,25 @@ FlatFileDatabase::priv_find_object(Objid oid)
         return objects[oid];
 }
 
+/* Returns a non-reference-counted value denoting `o': an object number
+ * for permanent objects, or an anonymous object value.
+ */
+Var
+FlatFileDatabase::object_var(Object *o)
+{
+    Var r;
+
+    if (o->id > NOTHING) {
+	r.type = TYPE_OBJ;
+	r.v.obj = o->id;
+    } else {
+	r.type = TYPE_ANON;
+	r.v.anon = o;
+    }
+
+    return r;
+}
+
 int
 FlatFileDatabase::valid(Objid oid)
 {
@@ -275,6 +294,7 @@ FlatFileDatabase::priv_init_object(Object *o, bool anonymous /* false */)
     o->propdefs.l = nullptr;
 
     o->verbdefs = nullptr;
+    o->nverbdefs = 0;
     o->waif_propdefs = nullptr;
 }
 
@@ -296,7 +316,6 @@ void
 FlatFileDatabase::destroy_object(Objid oid)
 {
     Object *o = priv_find_object(oid);
-    Verbdef *v, *w;
     int i;
 
     priv_affected_callable_verb_lookup();
@@ -340,13 +359,7 @@ FlatFileDatabase::destroy_object(Objid oid)
         myfree(o->propval, M_PVAL);
     o->nval = 0;
 
-    for (v = o->verbdefs; v; v = w) {
-        if (v->program)
-            free_program(v->program);
-        free_str(v->name);
-        w = v->next;
-        myfree(v, M_VERBDEF);
-    }
+    priv_free_verbdefs(o);
 
     myfree(objects[oid], M_OBJECT);
     objects[oid] = nullptr;
@@ -426,7 +439,6 @@ void
 FlatFileDatabase::destroy_anonymous_object(void *obj)
 {
     Object *o = (Object *)obj;
-    Verbdef *v, *w;
     int i;
 
     free_str(o->name);
@@ -453,13 +465,7 @@ FlatFileDatabase::destroy_anonymous_object(void *obj)
         myfree(o->propval, M_PVAL);
     o->nval = 0;
 
-    for (v = o->verbdefs; v; v = w) {
-        if (v->program)
-            free_program(v->program);
-        free_str(v->name);
-        w = v->next;
-        myfree(v, M_VERBDEF);
-    }
+    priv_free_verbdefs(o);
 
     priv_set_object_flag(o, FLAG_INVALID);
 
@@ -650,11 +656,13 @@ FlatFileDatabase::renumber_object(Objid old)
                     else if (o->owner == old)
                         o->owner = _new;
 
-                    for (v = o->verbdefs; v; v = v->next)
+                    for (int vi = 0; vi < o->nverbdefs; vi++) {
+                        v = &o->verbdefs[vi];
                         if (v->owner == _new)
                             v->owner = NOTHING;
                         else if (v->owner == old)
                             v->owner = _new;
+                    }
 
                     p = o->propval;
                     count = o->nval;
@@ -705,11 +713,12 @@ FlatFileDatabase::object_bytes(Var obj)
     count = sizeof(Object) + sizeof(Object *);
     count += memo_strlen(o->name) + 1;
 
-    for (v = o->verbdefs; v; v = v->next) {
-        count += sizeof(Verbdef);
-        count += memo_strlen(v->name) + 1;
-        if (v->program)
-            count += program_bytes(v->program);
+    for (i = 0; i < o->nverbdefs; i++) {
+	v = &o->verbdefs[i];
+	count += sizeof(Verbdef);
+	count += memo_strlen(v->name) + 1;
+	if (v->program)
+	    count += program_bytes(v->program);
     }
 
     count += sizeof(Propdef) * o->propdefs.cur_length;
@@ -1086,7 +1095,7 @@ FlatFileDatabase::change_parents(Var obj, Var new_parents, Var anon_kids)
 
     Object *o = priv_dereference(obj);
 
-    if (o->verbdefs == nullptr
+    if (o->nverbdefs == 0
             && listlength(o->children) == 0) {
 //            && (TYPE_LIST != anon_kids.type || listlength(anon_kids) == 0)) {
         // (anonymous objects can't currently have verbs, so this should be fine to skip)
@@ -1406,9 +1415,9 @@ FlatFileDatabase::do_fixup_owners(Object *o, const Objid obj)
         if (o->owner == obj)
             o->owner = NOTHING;
 
-        for (Verbdef *v = o->verbdefs; v; v = v->next)
-            if (v->owner == obj)
-                v->owner = NOTHING;
+        for (int vi = 0; vi < o->nverbdefs; vi++)
+            if (o->verbdefs[vi].owner == obj)
+                o->verbdefs[vi].owner = NOTHING;
 
         p = o->propval;
         for (int i = 0, count = o->nval; i < count; i++)

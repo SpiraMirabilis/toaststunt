@@ -629,10 +629,10 @@ register_waif()
 /* Waif property permissions are derived from the class object's property
  * definition, except that in the case of +c properties waif.owner is
  * considered the owner of the property rather than using the owner in the
- * db_prop_handle.
+ * std::optional<PropRef>.
  */
 static int
-waif_property_allows(Waif *w, db_prop_handle h, Objid progr, db_prop_flag flag)
+waif_property_allows(Waif *w, const PropRef& h, Objid progr, db_prop_flag flag)
 {
     int flags = db->property_flags(h);
 
@@ -649,7 +649,7 @@ waif_property_allows(Waif *w, db_prop_handle h, Objid progr, db_prop_flag flag)
 enum error
 waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
 {
-    db_prop_handle h;
+    std::optional<PropRef> h;
     static Stream *s;
     int idx;
 
@@ -704,11 +704,11 @@ waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
      */
     h = db->find_property(Var::new_obj(w->_class), name,
                          prop->type == TYPE_CLEAR ? prop : nullptr);
-    if (!h.ptr)
+    if (!h.has_value())
         panic_moo("waif propdef update failed in waif_get_prop");
-    else if (h.built_in != BP_NONE)
+    else if (h->built_in != BP_NONE)
         panic_moo("built-in property beginning with WAIF_PROP_PREFIX?!");
-    else if (!waif_property_allows(w, h, progr, PF_READ))
+    else if (!waif_property_allows(w, *h, progr, PF_READ))
         return E_PERM;
 
     *prop = var_ref(*prop);
@@ -720,7 +720,7 @@ waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
 enum error
 waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
 {
-    db_prop_handle h;
+    std::optional<PropRef> h;
     static Stream *s;
     int idx, pdef_idx;
     Var *dest;
@@ -776,11 +776,11 @@ waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
      * flags and owner.
      */
     h = db->find_property(Var::new_obj(w->_class), name, nullptr);
-    if (!h.ptr)
+    if (!h.has_value())
         panic_moo("waif propdef update failed in waif_put_prop");
-    else if (h.built_in != BP_NONE)
+    else if (h->built_in != BP_NONE)
         panic_moo("built-in property beginning with WAIF_PROP_PREFIX?!");
-    else if (!waif_property_allows(w, h, progr, PF_WRITE))
+    else if (!waif_property_allows(w, *h, progr, PF_WRITE))
         return E_PERM;
 
     /* Could do this sooner, but it doesn't really matter.  Disallow

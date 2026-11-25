@@ -673,7 +673,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass, bool
        case, else sets up the activ_stack for the verb call and then returns
        E_NONE */
 
-    db_verb_handle h = { };
+    std::optional<VerbRef> h;
     Program *program;
     Var *env;
     Var v;
@@ -697,7 +697,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass, bool
             FOR_EACH(parent, parents, i, c) {
                 where = parent.v.obj;
                 h = db->find_callable_verb(Var::new_obj(where), vname);
-                if (h.ptr)
+                if (h.has_value())
                     break;
             }
         }
@@ -723,20 +723,20 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass, bool
             return E_INVIND;
     }
 
-    if (!h.ptr)
+    if (!h.has_value())
         return E_VERBNF;
     else if (!push_activation())
         return E_MAXREC;
 
-    program = db->verb_program(h);
+    program = db->verb_program(*h);
     RUN_ACTIV.prog = program_ref(program);
     RUN_ACTIV._this = var_ref(_this);
-    RUN_ACTIV.progr = db->verb_owner(h);
+    RUN_ACTIV.progr = db->verb_owner(*h);
     RUN_ACTIV.recv = recv;
-    RUN_ACTIV.vloc = var_ref(db->verb_definer(h));
+    RUN_ACTIV.vloc = var_ref(h->definer);
     RUN_ACTIV.verb = str_ref(vname);
-    RUN_ACTIV.verbname = str_ref(db->verb_names(h));
-    RUN_ACTIV.debug = (db->verb_flags(h) & VF_DEBUG);
+    RUN_ACTIV.verbname = str_ref(db->verb_names(*h));
+    RUN_ACTIV.debug = (db->verb_flags(*h) & VF_DEBUG);
     RUN_ACTIV.threaded = should_thread;
 
     alloc_rt_stack(&RUN_ACTIV, program->main_vector.max_stack);
@@ -1911,13 +1911,13 @@ finish_comparison:
                     free_var(obj);
                     PUSH_ERROR(E_INVIND);
                 } else {
-                    db_prop_handle h;
+                    std::optional<PropRef> h;
                     int built_in;
 
                     h = db->find_property(obj, propname.v.str, &prop);
-                    built_in = db->is_property_built_in(h);
+                    built_in = h ? h->built_in : BP_NONE;
 
-                    if (!h.ptr) {
+                    if (!h.has_value()) {
                         PUSH_X_NOT_FOUND(E_PROPNF, propname, obj);
                     } else {
                         free_var(propname);
@@ -1925,7 +1925,7 @@ finish_comparison:
 
                         if (built_in
                                 ? bi_prop_protected(built_in, RUN_ACTIV.progr)
-                                : !db->property_allows(h, RUN_ACTIV.progr, PF_READ))
+                                : !db->property_allows(*h, RUN_ACTIV.progr, PF_READ))
                             PUSH_ERROR(E_PERM);
                         else if (built_in)
                             PUSH(prop); /* it's already freshly allocated */
@@ -1961,18 +1961,18 @@ finish_comparison:
                 } else if (!db->is_valid(obj))
                     PUSH_ERROR(E_INVIND);
                 else {
-                    db_prop_handle h;
+                    std::optional<PropRef> h;
                     int built_in;
 
                     h = db->find_property(obj, propname.v.str, &prop);
-                    built_in = db->is_property_built_in(h);
-                    if (!h.ptr) {
+                    built_in = h ? h->built_in : BP_NONE;
+                    if (!h.has_value()) {
                         var_ref(propname);
                         var_ref(obj);
                         PUSH_X_NOT_FOUND(E_PROPNF, propname, obj);
                     } else if (built_in
                                ? bi_prop_protected(built_in, RUN_ACTIV.progr)
-                               : !db->property_allows(h, RUN_ACTIV.progr, PF_READ))
+                               : !db->property_allows(*h, RUN_ACTIV.progr, PF_READ))
                         PUSH_ERROR(E_PERM);
                     else if (built_in)
                         PUSH(prop); /* it's already freshly allocated */
@@ -2020,19 +2020,19 @@ finish_comparison:
                     free_var(obj);
                     PUSH_ERROR(E_INVIND);
                 } else {
-                    db_prop_handle h;
+                    std::optional<PropRef> h;
                     int built_in;
                     enum error err = E_NONE;
                     Objid progr = RUN_ACTIV.progr;
 
                     h = db->find_property(obj, propname.v.str, nullptr);
-                    built_in = db->is_property_built_in(h);
-                    if (!h.ptr)
+                    built_in = h ? h->built_in : BP_NONE;
+                    if (!h.has_value())
                         err = E_PROPNF;
                     else {
                         switch (built_in) {
                             case BP_NONE:   /* not a built-in property */
-                                if (!db->property_allows(h, progr, PF_WRITE))
+                                if (!db->property_allows(*h, progr, PF_WRITE))
                                     err = E_PERM;
                                 break;
                             case BP_NAME:
@@ -2097,7 +2097,7 @@ finish_comparison:
                         free_var(propname);
                         free_var(obj);
                         if (err == E_NONE) {
-                            db->set_property_value(h, var_ref(rhs));
+                            db->set_property_value(*h, var_ref(rhs));
                             PUSH(rhs);
                         } else {
                             free_var(rhs);
@@ -2165,7 +2165,7 @@ finish_comparison:
                     LOAD_STATE_VARIABLES();
                 } else {
                     Objid recv = NOTHING;
-                    db_prop_handle h;
+                    std::optional<PropRef> h;
                     Var p;
 
                     /* If it's an object, we're good.
@@ -2178,7 +2178,7 @@ finish_comparison:
 #define         MATCH_TYPE(t1, t2)                      \
 else if (obj.type == TYPE_##t1) {           \
     h = db->find_property(system, #t2 "_proto", &p); \
-    if (h.ptr && p.type == TYPE_OBJ && db->valid(p.v.obj))  \
+    if (h.has_value() && p.type == TYPE_OBJ && db->valid(p.v.obj))  \
         recv = p.v.obj;                 \
 }
                     if (obj.type == TYPE_ANON)
@@ -3155,8 +3155,8 @@ run_interpreter(char raise, enum error e,
     if (total_cputime.v.fnum >= lag_threshold && lag_threshold >= 0.1)
     {
         errlog("LAG: %f seconds caused by #%" PRIdN ":%s\n", total_cputime.v.fnum, object, verb);
-        db_verb_handle handle = db->find_callable_verb(Var::new_obj(SYSTEM_OBJECT), "handle_lagging_task");
-        if (handle.ptr)
+        std::optional<VerbRef> handle = db->find_callable_verb(Var::new_obj(SYSTEM_OBJECT), "handle_lagging_task");
+        if (handle.has_value())
         {
             Var lag_info = new_list(2);
             if (ret != OUTCOME_DONE) {
@@ -3175,7 +3175,7 @@ run_interpreter(char raise, enum error e,
                 lag_info.v.list[1].v.list[6] = var_ref(nothing);
             }
             lag_info.v.list[2] = total_cputime;
-            do_server_verb_task(Var::new_obj(SYSTEM_OBJECT), "handle_lagging_task", lag_info, handle, activ_stack[0].player, "", nullptr, 0);
+            do_server_verb_task(Var::new_obj(SYSTEM_OBJECT), "handle_lagging_task", lag_info, *handle, activ_stack[0].player, "", nullptr, 0);
         }
     }
 
@@ -3192,16 +3192,16 @@ run_interpreter(char raise, enum error e,
 
     if (ret == OUTCOME_ABORTED && handler_verb_name)
     {
-        db_verb_handle h;
+        std::optional<VerbRef> h;
         enum outcome hret;
         Var handled, traceback;
         int i;
 
         h = db->find_callable_verb(Var::new_obj(SYSTEM_OBJECT), handler_verb_name);
-        if (do_db_tracebacks && h.ptr)
+        if (do_db_tracebacks && h.has_value())
         {
             hret = do_server_verb_task(Var::new_obj(SYSTEM_OBJECT), handler_verb_name,
-                                       var_ref(args), h,
+                                       var_ref(args), *h,
                                        activ_stack[0].player, "", &handled,
                                        0 /*no-traceback*/);
             if ((hret == OUTCOME_DONE && is_true(handled)) || hret == OUTCOME_BLOCKED)
@@ -3308,11 +3308,11 @@ resume_from_previous_vm(vm the_vm, Var v)
 /*** external functions ***/
 
 enum outcome
-do_server_verb_task(Var _this, const char *verb, Var args, db_verb_handle h,
+do_server_verb_task(Var _this, const char *verb, Var args, const VerbRef& h,
                     Objid player, const char *argstr, Var *result,
                     int do_db_tracebacks)
 {
-    return do_server_program_task(_this, verb, args, db->verb_definer(h),
+    return do_server_program_task(_this, verb, args, h.definer,
                                   db->verb_names(h), db->verb_program(h),
                                   db->verb_owner(h), db->verb_flags(h) & VF_DEBUG,
                                   player, argstr, result, do_db_tracebacks);
@@ -3369,7 +3369,7 @@ do_server_program_task(Var _this, const char *verb, Var args, Var vloc,
 }
 
 enum outcome
-do_input_task(Objid user, Parsed_Command * pc, Objid recv, db_verb_handle vh)
+do_input_task(Objid user, Parsed_Command * pc, Objid recv, const VerbRef& vh)
 {
     Program *prog = db->verb_program(vh);
     Var *env;
@@ -3382,7 +3382,7 @@ do_input_task(Objid user, Parsed_Command * pc, Objid recv, db_verb_handle vh)
     RUN_ACTIV.player = user;
     RUN_ACTIV.progr = db->verb_owner(vh);
     RUN_ACTIV.recv = recv;
-    RUN_ACTIV.vloc = var_ref(db->verb_definer(vh));
+    RUN_ACTIV.vloc = var_ref(vh.definer);
     RUN_ACTIV.verb = str_ref(pc->verb);
     RUN_ACTIV.verbname = str_ref(db->verb_names(vh));
     RUN_ACTIV.debug = (db->verb_flags(vh) & VF_DEBUG);

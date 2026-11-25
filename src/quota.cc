@@ -28,14 +28,14 @@ int
 decr_quota(Objid player)
 {
 #ifdef OWNERSHIP_QUOTA
-    db_prop_handle h;
+    std::optional<PropRef> h;
     Var v;
 
     if (!db->valid(player))
         return 1;
 
     h = db->find_property(Var::new_obj(player), quota_name, &v);
-    if (!h.ptr)
+    if (!h.has_value())
         return 1;
 
     if (v.type != TYPE_INT)
@@ -45,7 +45,7 @@ decr_quota(Objid player)
         return 0;
 
     v.v.num--;
-    db->set_property_value(h, v);
+    db->set_property_value(*h, v);
 #endif /* OWNERSHIP_QUOTA */
     return 1;
 }
@@ -54,20 +54,20 @@ void
 incr_quota(Objid player)
 {
 #ifdef OWNERSHIP_QUOTA
-    db_prop_handle h;
+    std::optional<PropRef> h;
     Var v;
 
     if (!db->valid(player))
         return;
 
     h = db->find_property(Var::new_obj(player), quota_name, &v);
-    if (!h.ptr)
+    if (!h.has_value())
         return;
 
     if (v.type != TYPE_INT)
         return;
 
     v.v.num++;
-    db->set_property_value(h, v);
+    db->set_property_value(*h, v);
 #endif /* OWNERSHIP_QUOTA */
 }

@@ -29,6 +29,7 @@
 #include "list.h"
 #include "server.h"
 #include "storage.h"
+#include "streams.h"
 #include "utils.h"
 #include "waif.h"
 #include "log.h"
@@ -205,14 +206,12 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
     Object *o;
     Pval pval;
     int i;
-    db_prop_handle h;
 
     o = priv_dereference(obj);
 
-    h = find_property(obj, pname, nullptr);
-
-    if (h.ptr || property_defined_at_or_below(pname, str_hash(pname), o))
-        return 0;
+    if (find_property(obj, pname, nullptr)
+	|| property_defined_at_or_below(pname, str_hash(pname), o))
+	return 0;
 
     if (o->propdefs.cur_length == o->propdefs.max_length) {
         Propdef *old_props = o->propdefs.l;
@@ -274,25 +273,24 @@ FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
     int hash = str_hash(old);
     int count = props->cur_length;
     int i;
-    db_prop_handle h;
 
     for (i = 0; i < count; i++) {
-        Propdef p;
+	Propdef p;
 
-        p = props->l[i];
-        if (p.hash == hash && !strcasecmp(p.name, old)) {
-            if (strcasecmp(old, _new) != 0) {   /* not changing just the case */
-                h = find_property(obj, _new, nullptr);
-                if (h.ptr || property_defined_at_or_below(_new, str_hash(_new), o))
-                    return 0;
-            }
-            rename_waif_prop_recursively(obj, props->l[i].name, _new);
-            free_str(props->l[i].name);
-            props->l[i].name = str_ref(_new);
-            props->l[i].hash = str_hash(_new);
+	p = props->l[i];
+	if (p.hash == hash && !strcasecmp(p.name, old)) {
+	    if (strcasecmp(old, _new) != 0) {	/* not changing just the case */
+		if (find_property(obj, _new, nullptr)
+		    || property_defined_at_or_below(_new, str_hash(_new), o))
+		    return 0;
+	    }
+	    rename_waif_prop_recursively(obj, props->l[i].name, _new);
+	    free_str(props->l[i].name);
+	    props->l[i].name = str_ref(_new);
+	    props->l[i].hash = str_hash(_new);
 
-            return 1;
-        }
+	    return 1;
+	}
     }
 
     return 0;
@@ -457,59 +455,72 @@ struct contents_data {
 };
 
 void
-FlatFileDatabase::get_bi_value(db_prop_handle h, Var * value)
+FlatFileDatabase::get_bi_value(Object *o, enum bi_prop built_in, Var * value)
 {
-    Object *o = (Object *)h.ptr;
-
-    switch (h.built_in) {
-        case BP_NAME:
-            value->type = TYPE_STR;
-            value->v.str = str_ref(priv_object_name(o));
-            break;
-        case BP_OWNER:
-            value->type = TYPE_OBJ;
-            value->v.obj = priv_object_owner(o);
-            break;
-        case BP_PROGRAMMER:
-            value->type = TYPE_INT;
-            value->v.num = priv_object_has_flag(o, FLAG_PROGRAMMER);
-            break;
-        case BP_WIZARD:
-            value->type = TYPE_INT;
-            value->v.num = priv_object_has_flag(o, FLAG_WIZARD);
-            break;
-        case BP_R:
-            value->type = TYPE_INT;
-            value->v.num = priv_object_has_flag(o, FLAG_READ);
-            break;
-        case BP_W:
-            value->type = TYPE_INT;
-            value->v.num = priv_object_has_flag(o, FLAG_WRITE);
-            break;
-        case BP_F:
-            value->type = TYPE_INT;
-            value->v.num = priv_object_has_flag(o, FLAG_FERTILE);
-            break;
-        case BP_A:
-            value->type = TYPE_INT;
-            value->v.num = priv_object_has_flag(o, FLAG_ANONYMOUS);
-            break;
-        case BP_LOCATION:
-            *value = var_ref(priv_object_location(o));
-            break;
-        case BP_LAST_MOVE:
-            *value = var_ref(priv_object_last_move(o));
-            break;
-        case    BP_CONTENTS:
-            *value = var_ref(priv_object_contents(o));
-            break;
-        default:
-            panic_moo("Unknown built-in property in GET_BI_VALUE!");
+    switch (built_in) {
+    case BP_NAME:
+	value->type = TYPE_STR;
+	value->v.str = str_ref(priv_object_name(o));
+	break;
+    case BP_OWNER:
+	value->type = TYPE_OBJ;
+	value->v.obj = priv_object_owner(o);
+	break;
+    case BP_PROGRAMMER:
+	value->type = TYPE_INT;
+	value->v.num = priv_object_has_flag(o, FLAG_PROGRAMMER);
+	break;
+    case BP_WIZARD:
+	value->type = TYPE_INT;
+	value->v.num = priv_object_has_flag(o, FLAG_WIZARD);
+	break;
+    case BP_R:
+	value->type = TYPE_INT;
+	value->v.num = priv_object_has_flag(o, FLAG_READ);
+	break;
+    case BP_W:
+	value->type = TYPE_INT;
+	value->v.num = priv_object_has_flag(o, FLAG_WRITE);
+	break;
+    case BP_F:
+	value->type = TYPE_INT;
+	value->v.num = priv_object_has_flag(o, FLAG_FERTILE);
+	break;
+    case BP_A:
+	value->type = TYPE_INT;
+	value->v.num = priv_object_has_flag(o, FLAG_ANONYMOUS);
+	break;
+    case BP_LOCATION:
+	*value = var_ref(priv_object_location(o));
+	break;
+    case BP_LAST_MOVE:
+	*value = var_ref(priv_object_last_move(o));
+	break;
+    case BP_CONTENTS:
+	*value = var_ref(priv_object_contents(o));
+	break;
+    default:
+	panic_moo("Unknown built-in property in GET_BI_VALUE!");
     }
 }
 
+Pval *
+FlatFileDatabase::pval_of(const PropRef& r, const char *who)
+{
+    Object *o = (r.built_in || r.slot < 0) ? 0 : priv_dereference(r.target);
+
+    if (!o || (unsigned) r.slot >= o->nval) {
+	Stream *s = new_stream(100);
+
+	stream_printf(s, "%s: Invalid property reference!", who);
+	panic_moo(reset_stream(s));
+    }
+
+    return o->propval + r.slot;
+}
+
 /* does NOT consume `obj' and `name' */
-db_prop_handle
+std::optional<PropRef>
 FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
 {
     Object *o = priv_dereference(obj);
@@ -525,8 +536,9 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
 #undef _ENTRY
     };
     static int ptable_init = 0;
-    db_prop_handle h;
-    int i, n;
+    PropRef h;
+    Object *definer = 0;
+    int i, n, slot = -1;
 
     if (!ptable_init) {
         for (i = 0; i < Arraysize(ptable); i++)
@@ -534,17 +546,17 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
         ptable_init = 1;
     }
 
-    h.definer = nullptr;
-    h.ptr = nullptr;
+    h.target = obj;
+    h.definer = nothing;
+    h.slot = -1;
 
     for (i = 0; i < Arraysize(ptable); i++) {
-        if (ptable[i].hash == hash && !strcasecmp(name, ptable[i].name)) {
-            h.built_in = ptable[i].prop;
-            h.ptr = o;
-            if (value)
-                get_bi_value(h, value);
-            return h;
-        }
+	if (ptable[i].hash == hash && !strcasecmp(name, ptable[i].name)) {
+	    h.built_in = ptable[i].prop;
+	    if (value)
+		get_bi_value(o, h.built_in, value);
+	    return h;
+	}
     }
 
     h.built_in = BP_NONE;
@@ -558,212 +570,206 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
     n = 0;
 
     for (i = 0; i < length; i++, n++) {
-        if (defs[i].hash == hash && !strcasecmp(defs[i].name, name)) {
-            h.definer = o;
-            h.ptr = o->propval + n;
-            goto done;
-        }
-    }
+	if (defs[i].hash == hash && !strcasecmp(defs[i].name, name)) {
+		definer = o;
+		slot = n;
+		goto done;
+	    }
+	}
 
     Object *t;
     int ai, ac;
 
     FOR_EACH(ancestor, ancestors, ai, ac) {
-        if (!is_valid(ancestor))
-            continue;
+	if (!is_valid(ancestor))
+	    continue;
 
-        t = priv_dereference(ancestor);
+	t = priv_dereference(ancestor);
 
-        props = &(t->propdefs);
-        defs = props->l;
-        length = props->cur_length;
+	props = &(t->propdefs);
+	defs = props->l;
+	length = props->cur_length;
 
-        for (i = 0; i < length; i++, n++) {
-            if (defs[i].hash == hash && !strcasecmp(defs[i].name, name)) {
-                h.definer = t;
-                h.ptr = o->propval + n;
-                goto done;
-            }
-        }
+	for (i = 0; i < length; i++, n++) {
+	    if (defs[i].hash == hash && !strcasecmp(defs[i].name, name)) {
+		definer = t;
+		slot = n;
+		goto done;
+	    }
+	}
     }
 
 done:
 
     free_var(ancestors);
 
-    if (!h.ptr)
-        return h;
+    if (!definer)
+	return std::nullopt;
+
+    h.definer = object_var(definer);
+    h.slot = slot;
 
     if (value) {
-        Pval *prop = (Pval *)h.ptr;
+	Pval *prop = o->propval + slot;
 
-        while (prop->var.type == TYPE_CLEAR) {
-            /* We take a few liberties at this point.  If a property
-             * value on an object is clear, then its `definer' must be
-             * a permanent (not an anonymous) object, because
-             * anonymous objects can't currently be parents of other
-             * objects.  Thus `new_obj()' below is okay.
-             */
-            if (TYPE_LIST == o->parents.type) {
-                Var parent, parents = o->parents;
-                int i2, c2, offset = 0;
-                FOR_EACH(parent, parents, i2, c2)
-                if ((offset = properties_offset(Var::new_obj(((Object *)h.definer)->id), parent)) > -1)
-                    break;
-                o = priv_find_object(parent.v.obj);
-                prop = o->propval + offset + i;
-            }
-            else if (TYPE_OBJ == o->parents.type && NOTHING != o->parents.v.obj) {
-                int offset = properties_offset(Var::new_obj(((Object *)h.definer)->id), o->parents);
-                o = priv_find_object(o->parents.v.obj);
-                prop = o->propval + offset + i;
-            }
-        }
-        *value = prop->var;
+	while (prop->var.type == TYPE_CLEAR) {
+	    /* We take a few liberties at this point.  If a property
+	     * value on an object is clear, then its `definer' must be
+	     * a permanent (not an anonymous) object, because
+	     * anonymous objects can't currently be parents of other
+	     * objects.  Thus `new_obj()' below is okay.
+	     */
+	    if (TYPE_LIST == o->parents.type) {
+		Var parent, parents = o->parents;
+		int i2, c2, offset = 0;
+		FOR_EACH(parent, parents, i2, c2)
+		    if ((offset = properties_offset(Var::new_obj(definer->id), parent)) > -1)
+			break;
+		o = priv_find_object(parent.v.obj);
+		prop = o->propval + offset + i;
+	    }
+	    else if (TYPE_OBJ == o->parents.type && NOTHING != o->parents.v.obj) {
+		int offset = properties_offset(Var::new_obj(definer->id), o->parents);
+		o = priv_find_object(o->parents.v.obj);
+		prop = o->propval + offset + i;
+	    }
+	}
+	*value = prop->var;
     }
 
     return h;
 }
 
 int
-FlatFileDatabase::is_property_defined_on(db_prop_handle h, Var obj)
+FlatFileDatabase::is_property_defined_on(const PropRef& h, Var obj)
 {
-    return (priv_dereference(obj) == h.definer);
-}
-
-int
-FlatFileDatabase::is_property_built_in(db_prop_handle h)
-{
-    return h.built_in;
+    return !h.built_in && priv_dereference(obj) == priv_dereference(h.definer);
 }
 
 Var
-FlatFileDatabase::property_value(db_prop_handle h)
+FlatFileDatabase::property_value(const PropRef& h)
 {
     Var value;
 
     if (h.built_in)
-        get_bi_value(h, &value);
-    else {
-        Pval *prop = (Pval *)h.ptr;
-
-        value = prop->var;
-    }
+	get_bi_value(priv_dereference(h.target), h.built_in, &value);
+    else
+	value = pval_of(h, "DB_PROPERTY_VALUE")->var;
 
     return value;
 }
 
 void
-FlatFileDatabase::set_property_value(db_prop_handle h, Var value)
+FlatFileDatabase::set_property_value(const PropRef& h, Var value)
 {
     if (!h.built_in) {
-        Pval *prop = (Pval *)h.ptr;
+	Pval *prop = pval_of(h, "DB_SET_PROPERTY_VALUE");
 
         free_var(prop->var);
         prop->var = value;
     } else {
-        Object *o = (Object *)h.ptr;
-        db_object_flag flag;
+	Object *o = priv_dereference(h.target);
+	db_object_flag flag;
 
-        switch (h.built_in) {
-            case BP_NAME:
-                if (value.type != TYPE_STR)
-                    goto complain;
-                priv_set_object_name(o, value.v.str);
-                break;
-            case BP_OWNER:
-                if (value.type != TYPE_OBJ)
-                    goto complain;
-                priv_set_object_owner(o, value.v.obj);
-                break;
-            case BP_PROGRAMMER:
-                flag = FLAG_PROGRAMMER;
-                goto finish_flag;
-            case BP_WIZARD:
-                flag = FLAG_WIZARD;
-                goto finish_flag;
-            case BP_R:
-                flag = FLAG_READ;
-                goto finish_flag;
-            case BP_W:
-                flag = FLAG_WRITE;
-                goto finish_flag;
-            case BP_F:
-                flag = FLAG_FERTILE;
-                goto finish_flag;
-            case BP_A:
-                flag = FLAG_ANONYMOUS;
-finish_flag:
-                if (is_true(value))
-                    priv_set_object_flag(o, flag);
-                else
-                    priv_clear_object_flag(o, flag);
-                free_var(value);
-                break;
-            case BP_LOCATION:
-            case BP_LAST_MOVE:
-            case BP_CONTENTS:
-complain:
-                panic_moo("Inappropriate value in DB_SET_PROPERTY_VALUE!");
-                break;
-            default:
-                panic_moo("Unknown built-in property in DB_SET_PROPERTY_VALUE!");
-        }
+	switch (h.built_in) {
+	case BP_NAME:
+	    if (value.type != TYPE_STR)
+		goto complain;
+	    priv_set_object_name(o, value.v.str);
+	    break;
+	case BP_OWNER:
+	    if (value.type != TYPE_OBJ)
+		goto complain;
+	    priv_set_object_owner(o, value.v.obj);
+	    break;
+	case BP_PROGRAMMER:
+	    flag = FLAG_PROGRAMMER;
+	    goto finish_flag;
+	case BP_WIZARD:
+	    flag = FLAG_WIZARD;
+	    goto finish_flag;
+	case BP_R:
+	    flag = FLAG_READ;
+	    goto finish_flag;
+	case BP_W:
+	    flag = FLAG_WRITE;
+	    goto finish_flag;
+	case BP_F:
+	    flag = FLAG_FERTILE;
+	    goto finish_flag;
+	case BP_A:
+	    flag = FLAG_ANONYMOUS;
+	  finish_flag:
+	    if (is_true(value))
+		priv_set_object_flag(o, flag);
+	    else
+		priv_clear_object_flag(o, flag);
+	    free_var(value);
+	    break;
+	case BP_LOCATION:
+	case BP_LAST_MOVE:
+	case BP_CONTENTS:
+	  complain:
+	    panic_moo("Inappropriate value in DB_SET_PROPERTY_VALUE!");
+	    break;
+	default:
+	    panic_moo("Unknown built-in property in DB_SET_PROPERTY_VALUE!");
+	}
     }
 }
 
 Objid
-FlatFileDatabase::property_owner(db_prop_handle h)
+FlatFileDatabase::property_owner(const PropRef& h)
 {
     if (h.built_in) {
         panic_moo("Built-in property in DB_PROPERTY_OWNER!");
         return NOTHING;
     } else {
-        Pval *prop = (Pval *)h.ptr;
+	Pval *prop = pval_of(h, __func__);
 
         return prop->owner;
     }
 }
 
 void
-FlatFileDatabase::set_property_owner(db_prop_handle h, Objid oid)
+FlatFileDatabase::set_property_owner(const PropRef& h, Objid oid)
 {
     if (h.built_in)
         panic_moo("Built-in property in DB_SET_PROPERTY_OWNER!");
     else {
-        Pval *prop = (Pval *)h.ptr;
+	Pval *prop = pval_of(h, __func__);
 
         prop->owner = oid;
     }
 }
 
 unsigned
-FlatFileDatabase::property_flags(db_prop_handle h)
+FlatFileDatabase::property_flags(const PropRef& h)
 {
     if (h.built_in) {
         panic_moo("Built-in property in DB_PROPERTY_FLAGS!");
         return 0;
     } else {
-        Pval *prop = (Pval *)h.ptr;
+	Pval *prop = pval_of(h, __func__);
 
         return prop->perms;
     }
 }
 
 void
-FlatFileDatabase::set_property_flags(db_prop_handle h, unsigned flags)
+FlatFileDatabase::set_property_flags(const PropRef& h, unsigned flags)
 {
     if (h.built_in)
         panic_moo("Built-in property in DB_SET_PROPERTY_FLAGS!");
     else {
-        Pval *prop = (Pval *)h.ptr;
+	Pval *prop = pval_of(h, __func__);
 
         prop->perms = flags;
     }
 }
 
 int
-FlatFileDatabase::property_allows(db_prop_handle h, Objid progr, db_prop_flag flag)
+FlatFileDatabase::property_allows(const PropRef& h, Objid progr, db_prop_flag flag)
 {
     return ((property_flags(h) & flag)
             || progr == property_owner(h)
