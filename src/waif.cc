@@ -262,6 +262,7 @@ new_waif(Objid _class, Objid owner)
 
     res.type = TYPE_WAIF;
     res.v.waif = (Waif *) mymalloc(sizeof(Waif), M_WAIF);
+    res.v.waif->waif_save_index = ~0UL;
     res.v.waif->_class = _class;
     res.v.waif->owner = owner;
     if (!db->waif_propdefs(_class))
@@ -1022,6 +1023,7 @@ waif_undump_begin(unsigned index, Objid _class, Objid owner)
      */
     res.type = TYPE_WAIF;
     res.v.waif = (Waif *) mymalloc(sizeof(Waif), M_WAIF);
+    res.v.waif->waif_save_index = ~0UL;
     saved_waifs[waif_count++] = res.v.waif;
     res.v.waif->propdefs = nullptr;
     res.v.waif->propvals = nullptr;

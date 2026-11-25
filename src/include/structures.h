@@ -154,11 +154,10 @@ typedef struct Waif {
     struct WaifPropdefs	    *propdefs;
     Var			            *propvals;
     unsigned long		    map[WAIF_MAPSZ];
-#ifdef UNFORKED_CHECKPOINTS
+    /* Index in the dump being written.  (This used to share map[0] unless
+     * checkpoints were unforked, but backends that write in-process, such
+     * as SQLite, must leave live waifs intact.) */
     unsigned long		    waif_save_index;
-#else
-#define waif_save_index		map[0]
-#endif
 } Waif;
 
 /* An anonymous object.  Opaque outside the database backend (see
