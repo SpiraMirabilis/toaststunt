@@ -69,7 +69,7 @@ FlatFileDatabase::object_var(Object *o)
 	r.v.obj = o->id;
     } else {
 	r.type = TYPE_ANON;
-	r.v.anon = o;
+	r.v.anon = as_anon(o);
     }
 
     return r;
@@ -187,7 +187,7 @@ FlatFileDatabase::priv_append_anon_list(Objid root, Var *ret, std::unordered_set
         for (Object* x : it->second) {
             if (seen->find(x) == seen->end()) {
                 seen->insert(x);
-                Var anon = Var::new_anon(x);
+                Var anon = Var::new_anon(as_anon(x));
                 *ret = listappend(*ret, var_ref(anon));
             }
         }
@@ -207,7 +207,7 @@ FlatFileDatabase::priv_destroy_anon_map()
             to_free.insert(obj);
     anonymous_objects.clear();
     for (Object* obj : to_free) {
-        Var z = Var::new_anon(obj);
+        Var z = Var::new_anon(as_anon(obj));
         free_var(z);
     }
 }
@@ -251,7 +251,7 @@ FlatFileDatabase::priv_new_anonymous_object(void)
     Object *o;
 
     ensure_new_object();
-    o = objects[num_objects] = (Object *)mymalloc(sizeof(Object), M_ANON);
+    o = objects[num_objects] = (AnonObject *)mymalloc(sizeof(AnonObject), M_ANON);
     o->id = NOTHING;
     num_objects++;
 
@@ -375,23 +375,23 @@ FlatFileDatabase::read_anonymous(DbReader& reader)
 	r.type = TYPE_ANON;
 	r.v.anon = nullptr;
     } else if (max_objects && (oid < max_objects && objects[oid])) {
-        r.type = TYPE_ANON;
-        r.v.anon = objects[oid];
-        addref(r.v.anon);
+	r.type = TYPE_ANON;
+	r.v.anon = as_anon(objects[oid]);
+	addref(r.v.anon);
     }
     else {
-        /* Back up the permanent object count, temporarily store the
-         * database id of this anonymous object as the new count, and
-         * allocate a new object -- this will force the new anonymous
-         * object to be allocated at that position -- restore the
-         * count when finished.
-         */
-        int sav_objects = num_objects;
-        num_objects = oid;
-        priv_new_anonymous_object();
-        num_objects = sav_objects;
-        r.type = TYPE_ANON;
-        r.v.anon = objects[oid];
+	/* Back up the permanent object count, temporarily store the
+	 * database id of this anonymous object as the new count, and
+	 * allocate a new object -- this will force the new anonymous
+	 * object to be allocated at that position -- restore the
+	 * count when finished.
+	 */
+	int sav_objects = num_objects;
+	num_objects = oid;
+	priv_new_anonymous_object();
+	num_objects = sav_objects;
+	r.type = TYPE_ANON;
+	r.v.anon = as_anon(objects[oid]);
     }
 
     return r;
@@ -417,7 +417,7 @@ FlatFileDatabase::write_anonymous(DbWriter& writer, Var v)
     writer.write_num(oid);
 }
 
-Object *
+AnonObject *
 FlatFileDatabase::make_anonymous(Objid oid, Objid last)
 {
     Object *o = objects[oid];
@@ -432,13 +432,19 @@ FlatFileDatabase::make_anonymous(Objid oid, Objid last)
     free_var(o->last_move);
     free_var(o->contents);
 
-    return o;
+    return as_anon(o);
 }
 
 void
-FlatFileDatabase::destroy_anonymous_object(void *obj)
+FlatFileDatabase::free_anonymous_object(AnonObject *obj)
 {
-    Object *o = (Object *)obj;
+    myfree(obj, M_ANON);
+}
+
+void
+FlatFileDatabase::destroy_anonymous_object(AnonObject *obj)
+{
+    Object *o = obj;
     int i;
 
     free_str(o->name);
@@ -485,7 +491,7 @@ FlatFileDatabase::new_anonymous_ref(Objid oid)
     Var v;
 
     v.type = TYPE_ANON;
-    v.v.anon = priv_find_object(oid);
+    v.v.anon = as_anon(priv_find_object(oid));
     return v;
 }
 
@@ -494,7 +500,7 @@ FlatFileDatabase::abandon_anonymous_object(Objid oid)
 {
     Object *o = objects[oid];
     objects[oid] = nullptr;
-    destroy_anonymous_object(o);
+    destroy_anonymous_object(as_anon(o));
     myfree(o, M_ANON);
 }
 
@@ -1001,7 +1007,7 @@ FlatFileDatabase::next_child(Objid oid, Var *ret)
 
     auto it = anonymous_objects.find(oid);
     if (it != anonymous_objects.end() && !it->second.empty()) {
-        *ret = Var::new_anon(*(it->second.begin()));
+        *ret = Var::new_anon(as_anon(*(it->second.begin())));
         return 1;
     }
 
@@ -1076,7 +1082,7 @@ FlatFileDatabase::change_parents(Var obj, Var new_parents, Var anon_kids)
             anon_kids = new_list(anonymous_objects[obj.v.obj].size());
             Num count = 1;
             for (const auto& x : anonymous_objects[obj.v.obj]) {
-                Var v = Var::new_anon(x);
+                Var v = Var::new_anon(as_anon(x));
                 anon_kids.v.list[count++] = var_ref(v);
             }
             free_anon_kids = true;
@@ -1462,7 +1468,7 @@ FlatFileDatabase::anon_debug(Var options, Var arguments)
                 ret.v.list[x] = new_list(anonymous_objects[arguments.v.obj].size());
                 Num count = 1;
                 for (const auto& y : anonymous_objects[arguments.v.obj]) {
-                    ret.v.list[x].v.list[count++] = var_ref(Var::new_anon(y));
+                    ret.v.list[x].v.list[count++] = var_ref(Var::new_anon(as_anon(y)));
                 }
             }
         } else if (strcmp(option, "total_children") == 0) {

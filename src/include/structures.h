@@ -129,8 +129,8 @@ typedef struct rbtree rbtree;
 typedef struct rbnode rbnode;
 typedef struct rbtrav rbtrav;
 
-/* defined in db_private.h */
-typedef struct Object Object;
+/* Object is private to the database backend. */
+
 
 struct WaifPropdefs;
 
@@ -161,6 +161,11 @@ typedef struct Waif {
 #endif
 } Waif;
 
+/* An anonymous object.  Opaque outside the database backend (see
+ * database.h and flatfile_db.h).
+ */
+struct AnonObject;
+
     struct Var {
     union {
 	const char *str;	/* STR */
@@ -171,7 +176,7 @@ typedef struct Waif {
 	rbtree *tree;		/* MAP */
 	rbtrav *trav;		/* ITER */
 	double fnum;		/* FLOAT */
-	Object *anon;		/* ANON */
+	AnonObject *anon;	/* ANON */
     Waif *waif;         /* WAIF */
 	bool truth	;		/* BOOL */
     } v;
@@ -233,7 +238,7 @@ typedef struct Waif {
     }
 
     static Var
-    new_anon(Object *anon) {
+    new_anon(AnonObject *anon) {
         Var v;
         v.type = TYPE_ANON;
         v.v.anon = anon;
