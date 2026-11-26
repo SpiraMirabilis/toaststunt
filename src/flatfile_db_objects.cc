@@ -617,10 +617,6 @@ FlatFileDatabase::renumber_object(Objid old)
     Objid _new;
     Object *o;
 
-#ifdef USE_ANCESTOR_CACHE
-    clear_ancestor_cache();
-#endif /* USE_ANCESTOR_CACHE */
-
     for (_new = 0; _new < old; _new++) {
         if (objects[_new] == nullptr) {
             /* Everything stored refers to the object by its old number,
@@ -628,6 +624,12 @@ FlatFileDatabase::renumber_object(Objid old)
              */
             need_all_programs(objects[old]);
             need_everything();
+
+#ifdef USE_ANCESTOR_CACHE
+            /* Only now: loading values lays them out, which consults
+             * (and fills) the cache with the old number. */
+            clear_ancestor_cache();
+#endif /* USE_ANCESTOR_CACHE */
 
             /* Change the identity of the object. */
             o = objects[_new] = objects[old];
