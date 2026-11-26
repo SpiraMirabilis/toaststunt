@@ -134,6 +134,7 @@ FlatFileDatabase::insert_prop2(Var obj, int pos, Pval pval)
     Pval *new_propval;
     int i, nprops;
 
+    need_propvals(o);
     nprops = ++o->nval;
     new_propval = (Pval *)mymalloc(nprops * sizeof(Pval), M_PVAL);
 
@@ -215,6 +216,8 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
 	|| property_defined_at_or_below(pname, str_hash(pname), o))
 	return 0;
 
+    need_subtree(obj);		/* their property layouts change */
+
     if (o->propdefs.cur_length == o->propdefs.max_length) {
         Propdef *old_props = o->propdefs.l;
         int new_size = (o->propdefs.max_length == 0
@@ -290,6 +293,7 @@ FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
 		    || property_defined_at_or_below(_new, str_hash(_new), o))
 		    return 0;
 	    }
+	    need_subtree(obj);	/* stored values are found by name */
 	    rename_waif_prop_recursively(obj, props->l[i].name, _new);
 	    free_str(props->l[i].name);
 	    props->l[i].name = str_ref(_new);
@@ -310,6 +314,7 @@ FlatFileDatabase::remove_prop2(Var obj, int pos)
     Pval *new_propval;
     int i, nprops;
 
+    need_propvals(o);
     nprops = --o->nval;
 
     free_waif_propdefs((WaifPropdefs *)o->waif_propdefs);
@@ -388,6 +393,8 @@ FlatFileDatabase::delete_propdef(Var obj, const char *pname)
 
         p = props->l[i];
         if (p.hash == hash && !strcasecmp(p.name, pname)) {
+            need_subtree(obj);	/* their property layouts change */
+
             if (p.name)
                 free_str(p.name);
 
@@ -446,6 +453,7 @@ FlatFileDatabase::for_each_propval(Var obj, const std::function<void(Var)>& f)
     Object *o = priv_dereference(obj);
     unsigned int i;
 
+    need_propvals(o);
     for (i = 0; i < o->nval; i++)
 	f(o->propval[i].var);
 }
@@ -510,6 +518,8 @@ FlatFileDatabase::pval_of(const PropRef& r, const char *who)
 {
     Object *o = (r.built_in || r.slot < 0) ? 0 : priv_dereference(r.target);
 
+    if (o)
+	need_propvals(o);
     if (!o || (unsigned) r.slot >= o->nval) {
 	Stream *s = new_stream(100);
 
@@ -611,6 +621,7 @@ done:
     h.slot = slot;
 
     if (value) {
+	need_propvals(o);
 	Pval *prop = o->propval + slot;
 
 	while (prop->var.type == TYPE_CLEAR) {
@@ -627,11 +638,13 @@ done:
 		    if ((offset = properties_offset(Var::new_obj(definer->id), parent)) > -1)
 			break;
 		o = priv_find_object(parent.v.obj);
+		need_propvals(o);
 		prop = o->propval + offset + i;
 	    }
 	    else if (TYPE_OBJ == o->parents.type && NOTHING != o->parents.v.obj) {
 		int offset = properties_offset(Var::new_obj(definer->id), o->parents);
 		o = priv_find_object(o->parents.v.obj);
+		need_propvals(o);
 		prop = o->propval + offset + i;
 	    }
 	}
@@ -993,6 +1006,8 @@ FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancest
     Object *me = priv_dereference(obj);
     Pval *new_propval = nullptr;
 
+    need_propvals(me);
+
     /* The ancestry snapshot taken before the graph changed should make this
      * hold.  Keep the checks below anyway: a violation must degrade into
      * clear properties, never into a walk off the end of `propval'. */
@@ -1046,6 +1061,8 @@ FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancest
                     }
                 }
                 free_var(parents);
+                if (po)
+                    need_propvals(po);
                 for (x = 0; n1 < n2; x++, n1++) {
                     new_propval[n1].var = clear;
                     if (nullptr == po || nullptr == po->propval || poffset < 0

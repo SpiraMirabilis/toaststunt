@@ -93,6 +93,8 @@ typedef struct Object {
     void *waif_propdefs;	/* see waif.cc */
     int flags; /* see database.h for `flags' values */
     unsigned int nval; // number of propdefs
+    bool unloaded;		/* the property values are not in memory
+				 * (and `nval' is 0); see need_propvals() */
 } Object;
 
 /* Anonymous objects are ordinary Objects whose `id' is NOTHING except
@@ -277,6 +279,10 @@ protected:
 				/* A waif property was renamed in the shared
 				 * waif propdefs of some classes, so the names
 				 * of existing waifs' values may have changed. */
+    virtual void note_owner_gone(Objid obj) {}
+				/* fixup_owners() has made OBJ's things
+				 * ownerless, except for unloaded property
+				 * values, which the backend must fix. */
     virtual void note_waif_propdefs_cleared(Object *o) {}
 				/* O's waif properties may have changed (its
 				 * own, or those it inherits), so its waifs
@@ -289,7 +295,26 @@ protected:
      * need_program(), and everything that only writes it out through
      * verb_source(), which doesn't have to compile it.  The flat file
      * loads everything, so these are never called on it.
+     *
+     * Likewise an object's property values may be left unloaded
+     * (`Object::unloaded'); everything that uses `propval' or `nval' first
+     * calls need_propvals().  Everything else about an object, including
+     * its propdefs, is always in memory.  The stored values are found by
+     * definer and name, so whatever changes the property layout of an
+     * object, the name of one of its properties or the number of one of
+     * its ancestors must load its values first: see need_subtree() and
+     * need_everything().
      */
+    virtual void fault_propvals(Object *o) {}
+				/* Loads the property values of O, which are
+				 * unloaded. */
+    void need_propvals(Object *o) {
+	if (o->unloaded)
+	    fault_propvals(o);
+    }
+    void need_subtree(Var obj);	/* OBJ and its descendants */
+    void need_everything(void);
+
     static Program *const unloaded_program;
     virtual void fault_program(Object *o, int index) {}
 				/* Loads the program of verb INDEX of O, which

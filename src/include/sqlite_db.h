@@ -66,6 +66,19 @@
  * committed row is current.  Anonymous objects are always loaded in full,
  * as is everything when the database is being written as text or JSONL.
  *
+ * Property values are loaded lazily too, an object at a time: start-up
+ * reads only the objects, their propdefs and their verbs.  An object whose
+ * values are unloaded is unchanged, and so is its property layout (see
+ * need_propvals() in flatfile_db.h), so again the committed rows are
+ * current.  Values on disk may hold the only references to an anonymous
+ * object or a waif, which the reference count in memory then doesn't
+ * include; so each object with unloaded values holds a reference (in
+ * `ref_pins') to every anonymous object and waif its stored values refer
+ * to.
+ * `has_anon' and `has_waif' are what find those values at start-up without
+ * decoding all the others.
+ * unload_propvals() is the inverse of loading.
+ *
  * The writer thread only reads batches and talks to SQLite.  Everything
  * else (reference counts, anonymous objects, logging, mymalloc()) stays on
  * the main thread, which also releases a batch once it is done.
@@ -216,6 +229,8 @@ struct Batch {
     std::vector<PropvalRow> propvals;
     std::vector<sqlite3_int64> waif_deletes;
     std::vector<WaifRow> waifs;
+    std::vector<Objid> owner_fixups;	/* stored values owned by these
+					 * are made ownerless, first */
     bool write_meta = false;
     std::vector<std::pair<std::string, std::string> > meta_text;
     std::vector<std::pair<std::string, sqlite3_int64> > meta_int;
@@ -283,7 +298,9 @@ protected:
     void note_all_changed(void) override;
     void note_waifs_renamed(void) override;
     void note_waif_propdefs_cleared(Object *o) override;
+    void note_owner_gone(Objid obj) override;
 
+    void fault_propvals(Object *o) override;
     void fault_program(Object *o, int index) override;
     std::string stored_source(Object *o, int index) override;
 
@@ -325,6 +342,12 @@ private:
     static const char *const codec_name;
     bool read_object(Object *o, sqlite3_int64 rowid,
 		     std::vector<PendingPropval>& pending);
+    bool read_propvals(Object *o, sqlite3_int64 rowid,
+		       std::vector<PendingPropval>& pending);
+    bool read_pins(void);
+    void collect_refs(Var v, std::vector<Var>& out, bool *unstorable);
+    void release_pins(Object *o);
+    bool unload_propvals(Object *o);
     bool read_code(sqlite3_int64 rowid, int index, std::string *source);
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
@@ -368,6 +391,15 @@ private:
 
     /* While loading: anonymous object number -> load slot. */
     std::unordered_map<sqlite3_int64, Objid> anon_slot;
+    bool loading = false;
+
+    /* The inverse of anon_numbers, for values loaded later. */
+    std::unordered_map<sqlite3_int64, Object *> anon_by_number;
+
+    /* For each object whose property values are unloaded, a reference to
+     * every anonymous object that the stored values refer to.
+     */
+    std::unordered_map<Object *, std::vector<Var> > ref_pins;
 
     /* Changes not yet in a batch. */
     struct Dirty {
@@ -389,7 +421,15 @@ private:
     std::set<sqlite3_int64> deleted_waifs;	/* freed since the last batch */
     std::unordered_set<Objid> waif_classes_changed;	/* whose waifs may
 					 * need bringing up to date */
+
+    /* fixup_owners() can't fix unloaded property values, so the next batch
+     * fixes them on disk; values loaded before that batch has committed
+     * are fixed as they load.
+     */
+    std::vector<Objid> owner_fixups;	/* not yet in a batch */
+    std::multiset<Objid> owner_fixups_uncommitted;
     std::unordered_map<sqlite3_int64, Var> waif_slot;	/* while loading */
+    std::unordered_map<sqlite3_int64, Waif *> waif_by_number;
     bool positional_waifs = false;	/* loading an older database, which
 					 * stored waifs as the text format
 					 * does */

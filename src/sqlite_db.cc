@@ -74,6 +74,7 @@ SqliteDatabase::note_changed_verb(Object *o, int index)
 void
 SqliteDatabase::note_destroyed(Object *o)
 {
+    release_pins(o);
     if (!tracking)
 	return;
 
@@ -103,6 +104,7 @@ SqliteDatabase::note_waif_freed(Waif *w)
     if (it != waif_numbers.end()) {
 	if (tracking)
 	    deleted_waifs.insert(it->second);
+	waif_by_number.erase(it->second);
 	waif_numbers.erase(it);
     }
     waif_dirty.erase(w);
@@ -120,6 +122,15 @@ SqliteDatabase::note_waifs_renamed(void)
     if (tracking)
 	for (auto& n : waif_numbers)
 	    waif_dirty.insert(n.first);
+}
+
+void
+SqliteDatabase::note_owner_gone(Objid obj)
+{
+    if (tracking) {
+	owner_fixups.push_back(obj);
+	owner_fixups_uncommitted.insert(obj);
+    }
 }
 
 void
@@ -328,6 +339,7 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
     if ((parts & CH_PROPVALS) || (slots && !slots->empty())) {
 	std::vector<std::pair<Object *, int> > layout;
 
+	need_propvals(o);
 	priv_property_layout(o, layout);
 	if (layout.size() != o->nval) {
 	    errlog("SQLITE: Object %lld has %u property values but %u "
@@ -397,6 +409,9 @@ SqliteDatabase::build_batch(bool full, bool audit)
     /* Waifs of classes whose waif properties have changed are brought up
      * to date (by snapshot_waif()), as they would be when next used.
      */
+    if (!audit)
+	b->owner_fixups.swap(owner_fixups);
+
     if (!audit && !waif_classes_changed.empty()) {
 	for (auto& n : waif_numbers)
 	    if (waif_classes_changed.count(n.first->_class))
@@ -421,8 +436,14 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	b->write_runtime = true;
 	Objid last = last_used_objid();
 	for (Objid oid = 0; oid <= last; oid++)
-	    if (valid(oid))
+	    if (valid(oid)) {
+		bool unloaded = objects[oid]->unloaded;
+
 		snapshot_object(*b, objects[oid], oid, CH_ALL, nullptr, nullptr);
+		/* An audit leaves what is loaded as it was. */
+		if (audit && unloaded)
+		    unload_propvals(objects[oid]);
+	    }
     } else {
 	/* Anonymous objects that have become invalid (by being recycled,
 	 * or by changes to their ancestors) are no longer stored.  They keep
@@ -560,8 +581,8 @@ SqliteDatabase::build_batch(bool full, bool audit)
 
     if (!full && b->deletes.empty() && b->objs.empty() && b->verbs.empty()
 	&& b->propdefs.empty() && b->propvals.empty() && b->waifs.empty()
-	&& b->waif_deletes.empty() && !b->write_runtime && !b->write_meta
-	&& b->gone.empty()) {
+	&& b->waif_deletes.empty() && b->owner_fixups.empty()
+	&& !b->write_runtime && !b->write_meta && b->gone.empty()) {
 	release_batch(b);
 	return nullptr;
     }
@@ -650,6 +671,8 @@ SqliteDatabase::finish_batch(Batch *b)
 	for (Object *o : b->gone)
 	    if (o)
 		anon_retired.insert(o);
+	for (Objid obj : b->owner_fixups)
+	    owner_fixups_uncommitted.erase(owner_fixups_uncommitted.find(obj));
 	if (b->full) {
 	    /* Waifs that the database no longer refers to have no row now;
 	     * if one is stored again, it gets a new number (and a row).
@@ -659,6 +682,7 @@ SqliteDatabase::finish_batch(Batch *b)
 		    ++it;
 		else {
 		    waif_dirty.erase(it->first);
+		    waif_by_number.erase(it->second);
 		    it = waif_numbers.erase(it);
 		}
 	}
@@ -716,6 +740,8 @@ SqliteDatabase::restore_changes(Batch *b)
 	if (w)
 	    waif_dirty.insert(w);
     deleted_waifs.insert(b->deleted_waifs.begin(), b->deleted_waifs.end());
+    owner_fixups.insert(owner_fixups.end(), b->owner_fixups.begin(),
+			b->owner_fixups.end());
     if (b->everything)
 	everything_changed = true;
     last_meta.clear();
@@ -1087,6 +1113,7 @@ SqliteDatabase::anon_ref_id(Var v)
 	}
 	n = next_anon++;
 	anon_numbers[o] = n;
+	anon_by_number[n] = o;
     }
     if (anon_queued.insert(o).second)
 	anon_queue.push_back(o);
@@ -1102,11 +1129,27 @@ SqliteDatabase::anon_from_ref_id(Objid id)
     if (id == NOTHING)
 	return FlatFileDatabase::anon_from_ref_id(NOTHING);
 
-    auto it = anon_slot.find(id);
+    if (loading) {
+	auto it = anon_slot.find(id);
 
-    /* No row means it was invalid when last written. */
-    return FlatFileDatabase::anon_from_ref_id(it == anon_slot.end()
-					      ? NOTHING : it->second);
+	/* No row means it was invalid when last written. */
+	return FlatFileDatabase::anon_from_ref_id(it == anon_slot.end()
+						  ? NOTHING : it->second);
+    }
+
+    /* Values loaded later refer to objects that their object's pins have
+     * kept alive, or to ones that were gone when the database was loaded.
+     */
+    auto it = anon_by_number.find(id);
+
+    if (it == anon_by_number.end())
+	return FlatFileDatabase::anon_from_ref_id(NOTHING);
+
+    Var r;
+
+    r.type = TYPE_ANON;
+    r.v.anon = static_cast<AnonObject *>(it->second);
+    return var_ref(r);
 }
 
 Var
@@ -1149,6 +1192,7 @@ SqliteDatabase::waif_ref_id(Waif *w)
 	}
 	n = next_waif++;
 	waif_numbers[w] = n;
+	waif_by_number[n] = w;
     }
     if (waif_queued.insert(w).second)
 	waif_queue.push_back(w);
@@ -1156,13 +1200,23 @@ SqliteDatabase::waif_ref_id(Waif *w)
     return n;
 }
 
-/* Returns a new reference to the waif loaded as number ID. */
+/* Returns a new reference to the waif stored as number ID: while loading,
+ * one just created; later (for values loaded on demand), one that the pins
+ * of their object have kept alive.
+ */
 Var
 SqliteDatabase::waif_from_ref_id(sqlite3_int64 id)
 {
+    if (!loading) {
+	auto it = waif_by_number.find(id);
+
+	if (it != waif_by_number.end())
+	    return var_ref(Var::new_waif(it->second));
+    }
+
     auto it = waif_slot.find(id);
 
-    if (it == waif_slot.end()) {
+    if (!loading || it == waif_slot.end()) {
 	Var e;
 
 	errlog("SQLITE: A stored value refers to waif %lld, which has no "
@@ -1204,6 +1258,7 @@ SqliteDatabase::free_anonymous_object(AnonObject *obj)
     if (it != anon_numbers.end()) {
 	if (tracking && !anon_retired.count(obj))
 	    deleted_rows.insert(-it->second);
+	anon_by_number.erase(it->second);
 	anon_numbers.erase(it);
     }
     anon_retired.erase(obj);
