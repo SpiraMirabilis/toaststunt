@@ -242,6 +242,7 @@ FlatFileDatabase::priv_new_object(Num new_objid, bool anonymous)
     o->id = new_objid;
     o->unloaded = o->referenced = o->has_large = false;
     o->unloaded_values = 0;
+    o->idle = 0;
     o->value_bytes = o->program_bytes = 0;
 
     o->waif_propdefs = nullptr;
@@ -259,6 +260,7 @@ FlatFileDatabase::priv_new_anonymous_object(void)
     o->id = NOTHING;
     o->unloaded = o->referenced = o->has_large = false;
     o->unloaded_values = 0;
+    o->idle = 0;
     o->value_bytes = o->program_bytes = 0;
     num_objects++;
 
