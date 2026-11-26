@@ -386,7 +386,8 @@ SqliteDatabase::build_batch(bool full, bool audit)
 		b->gone.push_back(a.first);
 
 	/* Changing an object's propdefs (renaming one, in particular)
-	 * changes the keys of its descendants' property values.
+	 * changes the keys of its own property values and its
+	 * descendants'.
 	 */
 	std::vector<Object *> redefined;
 	for (auto& d : dirty)
@@ -394,6 +395,8 @@ SqliteDatabase::build_batch(bool full, bool audit)
 		redefined.push_back(d.first);
 	for (Object *o : redefined) {
 	    Var obj = object_var(o);
+
+	    dirty[o].parts |= CH_PROPVALS;
 
 	    if (TYPE_OBJ == obj.type) {
 		Var kid, kids = descendants(obj, false);
@@ -837,9 +840,10 @@ SqliteDatabase::audit(void)
 	"SELECT 'verbs', object FROM (SELECT * FROM main.verbs EXCEPT SELECT * FROM live.verbs"
 	" UNION ALL SELECT * FROM (SELECT * FROM live.verbs WHERE object >= 0"
 	" EXCEPT SELECT * FROM main.verbs))",
-	"SELECT 'propvals', object FROM (SELECT * FROM main.propvals EXCEPT SELECT * FROM live.propvals"
-	" UNION ALL SELECT * FROM (SELECT * FROM live.propvals WHERE object >= 0"
-	" EXCEPT SELECT * FROM main.propvals))",
+	"SELECT 'propvals', 'missing or different: ' || object || ' ' || definer || ' ' || name"
+	" FROM (SELECT * FROM main.propvals EXCEPT SELECT * FROM live.propvals)",
+	"SELECT 'propvals', 'extra or different: ' || object || ' ' || definer || ' ' || name"
+	" FROM (SELECT * FROM live.propvals WHERE object >= 0 EXCEPT SELECT * FROM main.propvals)",
     };
     for (size_t i = 0; ok && i < sizeof(checks) / sizeof(*checks); i++) {
 	sqlite3_stmt *st;
