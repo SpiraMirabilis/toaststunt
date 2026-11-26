@@ -33,13 +33,16 @@
 #include "waif.h"
 
 /* Schema version 1 had no propvals.has_anon and could hold lists and maps
- * as JSON; a version 1 database is loaded in full and rewritten.  Version
- * 2 is the stunt fork's version of what is version 3 here: its databases
- * use that server's type codes and database versions, which differ from
- * ToastStunt's, and cannot be loaded yet.  Version 3 databases also have
- * "server" = "toaststunt" in their meta table.
+ * as JSON.  Version 2 is the stunt fork's version of what was version 3
+ * here: its databases use that server's type codes and database versions,
+ * which differ from ToastStunt's, and cannot be loaded yet.  Version 3
+ * stored waifs inside the values that refer to them, numbered in the order
+ * a full rewrite reaches them (as the text format does); version 4 gives
+ * them rows of their own.  Databases in versions 1 and 3 are loaded in full
+ * and rewritten.  Versions 3 and up have "server" = "toaststunt" in their
+ * meta table.
  */
-const int SqliteDatabase::schema_version = 3;
+const int SqliteDatabase::schema_version = 4;
 
 /* The value codec.  Lists and maps were first stored as JSON ("json-1");
  * now they are stored in the binary format below ("bin-1").  The two can
@@ -219,9 +222,17 @@ SqliteDatabase::create_schema(SqlConn& c)
 	"  type INTEGER NOT NULL,"
 	"  value,"
 	"  has_anon INTEGER NOT NULL DEFAULT 0,"
+	"  has_waif INTEGER NOT NULL DEFAULT 0,"
 	"  PRIMARY KEY (object, definer, name));"
-	/* The values that refer to anonymous objects. */
-	"CREATE INDEX propvals_anon ON propvals (object) WHERE has_anon;");
+	/* The values that refer to anonymous objects, and to waifs. */
+	"CREATE INDEX propvals_anon ON propvals (object) WHERE has_anon;"
+	"CREATE INDEX propvals_waif ON propvals (object) WHERE has_waif;"
+	/* PROPS: alternating property names and values, as a list. */
+	"CREATE TABLE waifs ("
+	"  id INTEGER PRIMARY KEY,"
+	"  class INTEGER NOT NULL,"
+	"  owner INTEGER NOT NULL,"
+	"  props BLOB NOT NULL);");
 }
 
 sqlite3_int64
@@ -250,12 +261,13 @@ SqliteDatabase::check_schema(bool *old_format)
 	       "2), which this server cannot load yet\n");
 	return false;
     }
-    if (version != schema_version && version != 1) {
+    if (version != schema_version && version != 1 && version != 3) {
 	errlog("SQLITE: Unsupported schema version %lld (expected %d)\n",
 	       (long long) version, schema_version);
 	return false;
     }
     *old_format = version != schema_version;
+    positional_waifs = *old_format;	/* see read_waif() */
     if (s.step() == SQLITE_ROW)
 	codec = s.col_blob(0);
     if (codec != codec_name
@@ -318,9 +330,15 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
     case _TYPE_ANON:
 	v = anon_from_ref_id((Objid) s.col_int(type_col + 1));
 	break;
+    case _TYPE_WAIF:
+	if (s.col_type(type_col + 1) == SQLITE_INTEGER) {
+	    v = waif_from_ref_id(s.col_int(type_col + 1));
+	    break;
+	}
+	/* An older database's waif, in JSON. */
+	/* fall through */
     case _TYPE_LIST:
     case _TYPE_MAP:
-    case _TYPE_WAIF:	/* encoded as JSON (see PropvalRow::pre) */
 	{
 	    std::string blob = s.col_blob(type_col + 1);
 	    bool ok = (!blob.empty() && (unsigned char) blob[0] == BIN_V1)
@@ -352,8 +370,9 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
  *   map                                       varint count, then keys and
  *                                             values alternately
  *   clear, none                               nothing
- * A stored value is BIN_V1 followed by one encoded value.  (Values
- * containing waifs are still stored as JSON; see PropvalRow::pre.)
+ *   waif                                      zigzag varint (its number)
+ * A stored value is BIN_V1 followed by one encoded value.  (Databases in
+ * older formats may hold JSON, which starts with `[' or `{', instead.)
  */
 
 static bool
@@ -458,6 +477,11 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 	if (!get_svarint(p, end, &n))
 	    return false;
 	v = anon_from_ref_id((Objid) n);
+	break;
+    case _TYPE_WAIF:
+	if (!get_svarint(p, end, &n))
+	    return false;
+	v = waif_from_ref_id(n);
 	break;
     case _TYPE_LIST:
 	{
@@ -792,6 +816,7 @@ SqliteDatabase::load_db(void)
 
     last = (Objid) meta_int("last_used_objid", -1);
     next_anon = meta_int("next_anon", 1);
+    next_waif = meta_int("next_waif", 1);
 
     {
 	Stmt s(conn, "SELECT value FROM meta WHERE key = 'users'");
@@ -816,7 +841,23 @@ SqliteDatabase::load_db(void)
     }
 
     sqlite_io = true;
-    waif_before_loading();
+    if (positional_waifs)
+	waif_before_loading();
+    else {
+	/* Every waif first exists without its values, so that values read
+	 * from here on can refer to it (see waif_from_ref_id()).
+	 */
+	Stmt s(conn, "SELECT id, class, owner FROM waifs");
+	int rc;
+
+	while ((rc = s.step()) == SQLITE_ROW)
+	    waif_slot[s.col_int(0)] = waif_restore((Objid) s.col_int(1),
+						    (Objid) s.col_int(2));
+	if (rc != SQLITE_DONE) {
+	    errlog("SQLITE: Error reading waifs: %s\n", sqlite3_errmsg(conn.h));
+	    ok = false;
+	}
+    }
 
     {
 	Stmt s(conn, "SELECT pending_finalization, task_queue, connections"
@@ -881,6 +922,47 @@ SqliteDatabase::load_db(void)
 	    priv_new_recycled_object();
     }
 
+    /* The waifs' values, which may refer to anonymous objects. */
+    std::vector<std::pair<Waif *, std::vector<std::pair<std::string, Var> > > > waif_values;
+    if (ok && !positional_waifs) {
+	Stmt s(conn, "SELECT id, props FROM waifs");
+	int rc;
+
+	while (ok && (rc = s.step()) == SQLITE_ROW) {
+	    std::vector<std::pair<std::string, Var> > props;
+	    sqlite3_int64 id = s.col_int(0);
+	    Var list;
+
+	    ok = bin_decode_value(s.col_blob(1), &list);
+	    if (ok && (list.type != TYPE_LIST || list.v.list[0].v.num % 2)) {
+		free_var(list);
+		ok = false;
+	    }
+	    for (Num i = 1; ok && i < list.v.list[0].v.num; i += 2) {
+		if (list.v.list[i].type != TYPE_STR) {
+		    ok = false;
+		    break;
+		}
+		props.push_back(std::make_pair(std::string(list.v.list[i].v.str),
+					       var_ref(list.v.list[i + 1])));
+	    }
+	    if (ok)
+		free_var(list);
+	    else {
+		for (auto& p : props)
+		    free_var(p.second);
+		errlog("SQLITE: Bad values for waif %lld\n", (long long) id);
+		break;
+	    }
+	    waif_values.push_back(std::make_pair(waif_slot[id].v.waif,
+						 std::move(props)));
+	}
+	if (ok && rc != SQLITE_DONE) {
+	    errlog("SQLITE: Error reading waifs: %s\n", sqlite3_errmsg(conn.h));
+	    ok = false;
+	}
+    }
+
     /* Anonymous objects, until no more turn out to be referenced. */
     std::vector<bool> anon_loaded(anon_rows.size(), false);
     size_t nanon = 0;
@@ -922,6 +1004,52 @@ SqliteDatabase::load_db(void)
     for (size_t i = 0; i < pending.size(); i++)
 	free_var(pending[i].value);	/* only those not placed */
 
+    /* Now that the classes are loaded, the waifs get their values. */
+    unsigned self_referential = 0;
+    for (auto& wv : waif_values)
+	if (ok)
+	    waif_restore_props(wv.first, wv.second);
+	else
+	    for (auto& p : wv.second)
+		free_var(p.second);
+    if (ok)
+	for (auto& wv : waif_values)
+	    if (waif_invalidate_if_self_referential(wv.first))
+		self_referential++;
+    if (self_referential)
+	errlog("VALIDATE: Invalidated %u self-referential waif%s.\n",
+	       self_referential, self_referential == 1 ? "" : "s");
+
+    /* A waif that only the table above refers to is garbage: nothing that
+     * was stored refers to it any more.  Freeing one may make others
+     * garbage.  (Such waifs were unreferenced before the server stopped,
+     * so they are freed without being recycled.)
+     */
+    size_t garbage = 0;
+    for (bool more = ok; more; ) {
+	more = false;
+	for (auto it = waif_slot.begin(); it != waif_slot.end(); )
+	    if (refcount(it->second.v.waif) == 1) {
+		Waif *w = it->second.v.waif;
+
+		deleted_waifs.insert(it->first);
+		it = waif_slot.erase(it);
+		delref(w);
+		free_waif(w);
+		garbage++;
+		more = true;
+	    } else
+		++it;
+    }
+    if (garbage)
+	oklog("LOADING: Dropping %u unreferenced waifs\n", (unsigned) garbage);
+    for (auto& ws : waif_slot) {
+	if (ok)
+	    waif_numbers[ws.second.v.waif] = ws.first;
+	free_var(ws.second);
+    }
+    waif_slot.clear();
+
     if (ok) {
 	for (size_t i = 0; i < anon_rows.size(); i++)
 	    if (anon_loaded[i])
@@ -929,8 +1057,8 @@ SqliteDatabase::load_db(void)
 	    else
 		deleted_rows.insert(-anon_rows[i]);	/* garbage */
 	priv_after_load();
-	waif_after_loading();
-	stored_waifs = waif_live_count() > 0;
+	if (positional_waifs)
+	    waif_after_loading();
     }
     anon_slot.clear();
 
@@ -956,17 +1084,22 @@ put_svarint(std::string& o, int64_t v)
     put_varint(o, ((uint64_t) v << 1) ^ (uint64_t) (v >> 63));
 }
 
+/* What a stored value refers to (see bind_value()). */
+enum { REFERS_TO_ANON = 1, REFERS_TO_WAIF = 2 };
+
 struct bin_map_data {
     std::string *o;
-    const FlatFileDatabase::AnonResolver *anon;
+    const Batch *b;
+    int *refs;
 };
 
-/* Appends V in the binary format (see bin_get()).  Like the JSON encoder,
- * this depends only on V and ANON, and allocates nothing through
- * mymalloc().
+/* Appends V in the binary format (see bin_get()), adding to *REFS what it
+ * refers to; B holds the numbers of the anonymous objects and waifs it
+ * refers to.  Like the JSON encoder, this depends only on V and B, and
+ * allocates nothing through mymalloc().
  */
 static void
-bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
+bin_put(std::string& o, Var v, const Batch& b, int *refs)
 {
     int type = (int) v.type;
 
@@ -982,11 +1115,11 @@ bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
     case TYPE_LIST:
     case TYPE_MAP:
     case TYPE_ANON:
+    case TYPE_WAIF:
     case TYPE_CLEAR:
     case TYPE_NONE:
 	break;
-    default:			/* iterators are resolved beforehand, and
-				 * values containing waifs encoded as JSON */
+    default:			/* iterators are resolved beforehand */
 	type = TYPE_CLEAR;
 	break;
     }
@@ -1025,24 +1158,39 @@ bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
     case TYPE_LIST:
 	put_varint(o, v.v.list[0].v.num);
 	for (int i = 1; i <= v.v.list[0].v.num; i++)
-	    bin_put(o, v.v.list[i], anon);
+	    bin_put(o, v.v.list[i], b, refs);
 	break;
     case TYPE_MAP:
 	{
-	    bin_map_data d = { &o, &anon };
+	    bin_map_data d = { &o, &b, refs };
 
 	    put_varint(o, maplength(v));
 	    mapforeach(v, [](Var key, Var value, void *data, int) -> int {
 		    bin_map_data *d = (bin_map_data *) data;
 
-		    bin_put(*d->o, key, *d->anon);
-		    bin_put(*d->o, value, *d->anon);
+		    bin_put(*d->o, key, *d->b, d->refs);
+		    bin_put(*d->o, value, *d->b, d->refs);
 		    return 0;
 		}, &d);
 	}
 	break;
     case TYPE_ANON:
-	put_svarint(o, anon(v));
+	{
+	    auto it = b.anon_refs.find(v.v.anon);
+	    Objid n = it == b.anon_refs.end() ? NOTHING : it->second;
+
+	    if (n != NOTHING)
+		*refs |= REFERS_TO_ANON;
+	    put_svarint(o, n);
+	}
+	break;
+    case TYPE_WAIF:
+	{
+	    auto it = b.waif_refs.find(v.v.waif);
+
+	    *refs |= REFERS_TO_WAIF;
+	    put_svarint(o, it == b.waif_refs.end() ? 0 : it->second);
+	}
 	break;
     }
 }
@@ -1050,12 +1198,12 @@ bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
 /* Binds the type code of V to column TYPE_COL and its value to the next
  * column.  Iterators have already been replaced by their current value,
  * and B.anon_refs holds the numbers of the anonymous objects V refers to.
- * Returns whether the stored value refers to an anonymous object by number.
+ * Returns what the stored value refers to (REFERS_TO_*).
  */
-bool
+int
 SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 {
-    bool has_anon = false;
+    int refs = 0;
 
     s.bind_int(type_col, (int) v.type & TYPE_DB_MASK);
 
@@ -1089,7 +1237,16 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	    Objid n = it == b.anon_refs.end() ? NOTHING : it->second;
 
 	    s.bind_int(type_col + 1, n);
-	    has_anon = n != NOTHING;
+	    if (n != NOTHING)
+		refs |= REFERS_TO_ANON;
+	}
+	break;
+    case TYPE_WAIF:
+	{
+	    auto it = b.waif_refs.find(v.v.waif);
+
+	    s.bind_int(type_col + 1, it == b.waif_refs.end() ? 0 : it->second);
+	    refs |= REFERS_TO_WAIF;
 	}
 	break;
     case TYPE_LIST:
@@ -1098,27 +1255,19 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	    double t0 = now_seconds();
 	    std::string enc(1, (char) BIN_V1);
 
-	    bin_put(enc, v, [&b, &has_anon](Var a) -> Objid {
-		    auto it = b.anon_refs.find(a.v.anon);
-		    Objid n = it == b.anon_refs.end() ? NOTHING : it->second;
-
-		    if (n != NOTHING)
-			has_anon = true;
-		    return n;
-		});
+	    bin_put(enc, v, b, &refs);
 	    b.encode_seconds += now_seconds() - t0;
 	    s.bind_blob(type_col + 1, enc.data(), enc.size());
 	}
 	break;
     default:
-	/* Can't happen: build_batch() only takes storable values, and
-	 * encodes values containing waifs itself (see PropvalRow::pre). */
+	/* Can't happen: build_batch() only takes storable values. */
 	s.bind_int(type_col, (int) TYPE_CLEAR & TYPE_DB_MASK);
 	s.bind_null(type_col + 1);
 	break;
     }
 
-    return has_anon;
+    return refs;
 }
 
 /* Runs batch B as one transaction on connection C, recording the outcome
@@ -1138,7 +1287,8 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     if (ok && b.full)
 	ok = c.exec("DELETE FROM meta; DELETE FROM runtime;"
 		    " DELETE FROM objects; DELETE FROM propdefs;"
-		    " DELETE FROM verbs; DELETE FROM propvals;");
+		    " DELETE FROM verbs; DELETE FROM propvals;"
+		    " DELETE FROM waifs;");
 
     if (ok && b.write_runtime) {
 	Stmt s(c, "INSERT OR REPLACE INTO runtime (id, pending_finalization,"
@@ -1226,20 +1376,49 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     for (size_t i = 0; ok && i < b.propvals.size(); i++) {
 	const Batch::PropvalRow& r = b.propvals[i];
 	Stmt s(c, "INSERT OR REPLACE INTO propvals (object, definer, name,"
-		  " owner, perms, type, value, has_anon)"
-		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+		  " owner, perms, type, value, has_anon, has_waif)"
+		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
 	s.bind_int(1, r.object);
 	s.bind_int(2, r.definer);
 	s.bind_blob(3, r.name, strlen(r.name));
 	s.bind_int(4, r.owner);
 	s.bind_int(5, r.perms);
-	if (r.has_pre) {
-	    s.bind_int(6, (int) r.value.type & TYPE_DB_MASK);
-	    s.bind_text(7, r.pre);
-	    s.bind_int(8, r.pre_has_anon);
-	} else
-	    s.bind_int(8, bind_value(s, 6, r.value, b));
+	int refs = bind_value(s, 6, r.value, b);
+	s.bind_int(8, (refs & REFERS_TO_ANON) != 0);
+	s.bind_int(9, (refs & REFERS_TO_WAIF) != 0);
+	ok = s.done();
+    }
+
+    for (size_t i = 0; ok && i < b.waif_deletes.size(); i++) {
+	Stmt s(c, "DELETE FROM waifs WHERE id = ?");
+
+	s.bind_int(1, b.waif_deletes[i]);
+	ok = s.done();
+    }
+
+    for (size_t i = 0; ok && i < b.waifs.size(); i++) {
+	const Batch::WaifRow& r = b.waifs[i];
+	Stmt s(c, "INSERT OR REPLACE INTO waifs (id, class, owner, props)"
+		  " VALUES (?, ?, ?, ?)");
+	std::string enc(1, (char) BIN_V1);
+	int refs = 0;
+
+	/* A list of alternating names and values. */
+	enc += (char) (TYPE_LIST & TYPE_DB_MASK);
+	put_varint(enc, 2 * r.props.size());
+	for (auto& p : r.props) {
+	    size_t len = strlen(p.first);
+
+	    enc += (char) (TYPE_STR & TYPE_DB_MASK);
+	    put_varint(enc, len);
+	    enc.append(p.first, len);
+	    bin_put(enc, p.second, b, &refs);
+	}
+	s.bind_int(1, r.id);
+	s.bind_int(2, r._class);
+	s.bind_int(3, r.owner);
+	s.bind_blob(4, enc.data(), enc.size());
 	ok = s.done();
     }
 

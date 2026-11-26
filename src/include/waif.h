@@ -23,6 +23,7 @@
 #define WAIF_h
 
 #include <unordered_map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -69,6 +70,32 @@ class DbReader;
 class DbWriter;
 extern void write_waif(DbWriter&, Var);
 extern Var read_waif(DbReader&);
+				/* The text format, in which a waif is written
+				 * in full where a dump first reaches it and
+				 * referred to by that position after that. */
+
+/* For a backend that stores waifs by identity instead (see sqlite_db.cc).
+ */
+extern void waif_props(Waif *, std::vector<std::pair<const char *, Var>>& out);
+				/* Appends the name and value (both borrowed)
+				 * of each of the waif's property values that
+				 * isn't clear, after bringing the waif up to
+				 * date with its class.  Appends nothing if
+				 * the class is invalid. */
+extern Var waif_restore(Objid _class, Objid owner);
+				/* A new waif without property values, for
+				 * waif_restore_props(). */
+extern void waif_restore_props(Waif *,
+			       std::vector<std::pair<std::string, Var>>& props);
+				/* Gives a waif from waif_restore(), once its
+				 * class has been loaded, the (name, value)
+				 * pairs PROPS, taking the values.  Names that
+				 * aren't the class's waif properties are
+				 * dropped, as when the class has lost them. */
+extern bool waif_invalidate_if_self_referential(Waif *);
+				/* Once every waif has its values: if this one
+				 * refers to itself, invalidates it (as
+				 * loading a dump does) and returns true. */
 
 /* For dump formats other than the text one (see write_waif() and
  * read_waif()); bracketed by waif_before_saving()/waif_after_saving() and

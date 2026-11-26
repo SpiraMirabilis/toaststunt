@@ -81,18 +81,52 @@ SqliteDatabase::note_destroyed(Object *o)
 
     if (o->id > NOTHING || rowid != 0)
 	deleted_rows.insert(rowid);
+    if (o->id > NOTHING)
+	waif_classes_changed.insert(o->id);	/* its waifs become invalid */
     dirty.erase(o);
     forget_in_flight(o);
 }
 
 void
-SqliteDatabase::note_waif_changed(Waif *)
+SqliteDatabase::note_waif_changed(Waif *w)
 {
-    /* This matters only while waifs are stored (see build_batch()); a
-     * waif in the runtime state is noticed when that is compared.
-     */
+    /* Only a waif with a number has a row to rewrite. */
+    if (tracking && waif_numbers.count(w))
+	waif_dirty.insert(w);
+}
+
+void
+SqliteDatabase::note_waif_freed(Waif *w)
+{
+    auto it = waif_numbers.find(w);
+
+    if (it != waif_numbers.end()) {
+	if (tracking)
+	    deleted_waifs.insert(it->second);
+	waif_numbers.erase(it);
+    }
+    waif_dirty.erase(w);
+    forget_waif_in_flight(w);
+    if (waif_queued.erase(w)) {
+	for (Waif *&q : waif_queue)
+	    if (q == w)
+		q = nullptr;
+    }
+}
+
+void
+SqliteDatabase::note_waifs_renamed(void)
+{
     if (tracking)
-	waifs_changed = true;
+	for (auto& n : waif_numbers)
+	    waif_dirty.insert(n.first);
+}
+
+void
+SqliteDatabase::note_waif_propdefs_cleared(Object *o)
+{
+    if (tracking && o->id > NOTHING)
+	waif_classes_changed.insert(o->id);
 }
 
 void
@@ -124,24 +158,50 @@ SqliteDatabase::forget_in_flight(Object *o)
 	    n = nullptr;
 }
 
+/* Likewise for waif W. */
+void
+SqliteDatabase::forget_waif_in_flight(Waif *w)
+{
+    Batch *b = in_flight;
+
+    if (!b)
+	return;
+    b->work_waifs.erase(w);
+    b->written_waifs.erase(w);
+    for (Waif *&n : b->numbered_waifs)
+	if (n == w)
+	    n = nullptr;
+}
+
 
 /*********** Building batches (main thread) ***********/
 
-/* Numbers the anonymous objects V refers to (see anon_ref_id(), which
- * queues new ones for writing) and records the numbers for the writer.
+static inline bool
+may_refer(Var v)
+{
+    return v.is_collection() || v.type == TYPE_WAIF;
+}
+
+/* Numbers the anonymous objects and waifs V refers to (see anon_ref_id()
+ * and waif_ref_id(), which queue new ones for writing) and records the
+ * numbers for the writer.  A waif's own values are taken when its row is.
  */
 void
-SqliteDatabase::number_anons(Batch& b, Var v)
+SqliteDatabase::number_refs(Batch& b, Var v)
 {
     switch ((int) v.type) {
     case TYPE_ANON:
 	if (!b.anon_refs.count(v.v.anon))
 	    b.anon_refs[v.v.anon] = anon_ref_id(v);
 	break;
+    case TYPE_WAIF:
+	if (!b.waif_refs.count(v.v.waif))
+	    b.waif_refs[v.v.waif] = waif_ref_id(v.v.waif);
+	break;
     case TYPE_LIST:
-	for (int i = 1; i <= v.v.list[0].v.num; i++)
-	    if (v.v.list[i].is_collection())
-		number_anons(b, v.v.list[i]);
+	for (Num i = 1; i <= v.v.list[0].v.num; i++)
+	    if (may_refer(v.v.list[i]))
+		number_refs(b, v.v.list[i]);
 	break;
     case TYPE_MAP:
 	{
@@ -150,10 +210,10 @@ SqliteDatabase::number_anons(Batch& b, Var v)
 	    mapforeach(v, [](Var key, Var value, void *data, int) -> int {
 		    auto *d = (std::pair<SqliteDatabase *, Batch *> *) data;
 
-		    if (key.is_collection())
-			d->first->number_anons(*d->second, key);
-		    if (value.is_collection())
-			d->first->number_anons(*d->second, value);
+		    if (may_refer(key))
+			d->first->number_refs(*d->second, key);
+		    if (may_refer(value))
+			d->first->number_refs(*d->second, value);
 		    return 0;
 		}, &d);
 	}
@@ -161,60 +221,44 @@ SqliteDatabase::number_anons(Batch& b, Var v)
     }
 }
 
-/* True iff V is or contains a waif (not counting the property values of
- * anonymous objects, which are stored separately).
- */
-bool
-SqliteDatabase::contains_waif(Var v)
-{
-    switch ((int) v.type) {
-    case TYPE_WAIF:
-	return true;
-    case TYPE_LIST:
-	for (Num i = 1; i <= v.v.list[0].v.num; i++)
-	    if (contains_waif(v.v.list[i]))
-		return true;
-	return false;
-    case TYPE_MAP:
-	return mapforeach(v, [](Var key, Var value, void *, int) -> int {
-		return contains_waif(key) || contains_waif(value);
-	    }, nullptr) != 0;
-    default:
-	return false;
-    }
-}
-
 /* Returns a reference to V for batch B, with an iterator replaced by its
- * current value (as the text format stores it).  If V contains a waif and
- * PRE is given, V is encoded into *PRE, setting *PRE_ANON if it refers to
- * an anonymous object by number (in a full batch), or the batch is marked
- * to be rebuilt as one (see stored_waifs).
+ * current value (as the text format stores it).
  */
 Var
-SqliteDatabase::snapshot_value(Batch& b, Var v, std::string *pre,
-			       bool *pre_anon)
+SqliteDatabase::snapshot_value(Batch& b, Var v)
 {
     if (v.type == TYPE_ITER) {
 	var_pair pair;
 
 	v = iterget(v, &pair) ? pair.a : clear;
     }
-    if (pre && contains_waif(v)) {
-	if (b.full)
-	    *pre = json_encode_value(v, [this, pre_anon](Var a) -> Objid {
-		    Objid n = anon_ref_id(a);	/* numbers and queues it */
-
-		    if (n != NOTHING)
-			*pre_anon = true;
-		    return n;
-		});
-	else
-	    waif_seen = true;
-	return var_ref(v);
-    }
-    if (v.is_collection())
-	number_anons(b, v);
+    if (may_refer(v))
+	number_refs(b, v);
     return var_ref(v);
+}
+
+/* Adds the row of waif W, which has a number, to batch B.  Its values are
+ * copied, since a waif changes in place.
+ */
+void
+SqliteDatabase::snapshot_waif(Batch& b, Waif *w)
+{
+    std::vector<std::pair<const char *, Var> > props;
+    Batch::WaifRow r;
+
+    waif_props(w, props);	/* may first bring W up to date */
+    r.id = waif_numbers[w];
+    r._class = w->_class;
+    r.owner = w->owner;
+    for (auto& p : props)
+	r.props.push_back(std::make_pair(str_ref(p.first),
+					 snapshot_value(b, p.second)));
+    b.waifs.push_back(std::move(r));
+    if (!audit_pass) {
+	waif_dirty.erase(w);	/* as just taken */
+	if (b.full)
+	    b.written_waifs.insert(w);
+    }
 }
 
 /* Adds the given parts of object O, stored as ROWID, to batch B: all of
@@ -301,9 +345,8 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
 	    r.name = str_ref(definer->propdefs.l[layout[i].second].name);
 	    r.owner = p->owner;
 	    r.perms = p->perms;
-	    r.value = snapshot_value(b, p->var, &r.pre, &r.pre_has_anon);
-	    r.has_pre = !r.pre.empty();
-	    b.propvals.push_back(std::move(r));
+	    r.value = snapshot_value(b, p->var);
+	    b.propvals.push_back(r);
 	};
 	if (parts & CH_PROPVALS) {
 	    for (unsigned i = 0; i < o->nval; i++)
@@ -319,7 +362,8 @@ std::string
 SqliteDatabase::meta_fingerprint(void)
 {
     return std::to_string(last_used_objid()) + " "
-	   + std::to_string(next_anon) + " " + json_encode_value(all_users_list);
+	   + std::to_string(next_anon) + " " + std::to_string(next_waif) + " "
+	   + json_encode_value(all_users_list);
 }
 
 /* Takes a snapshot of the recorded changes (or, if FULL, of everything)
@@ -339,29 +383,33 @@ SqliteDatabase::build_batch(bool full, bool audit)
     audit_pass = audit;
     anon_queue.clear();
     anon_queued.clear();
-    waif_seen = false;
-
-    /* Waifs are written in full where they first appear and referred to by
-     * index after that, so they are numbered here, in the order the loader
-     * reads them back: the runtime state, then the objects in order.
-     */
-    waif_before_saving();
+    waif_queue.clear();
+    waif_queued.clear();
 
     /* The runtime state comes first: it may refer to anonymous objects
-     * for the first time, which then have to be written too.
+     * and waifs for the first time, which then have to be written too.
      */
     for (int i = 0; i < 3; i++)
 	b->runtime[i] = capture_runtime_text(i == 0 ? runtime.write_pending_finalization
 					     : i == 1 ? runtime.write_task_queue
 					     : runtime.write_connections);
-    bool rt_waifs = waif_saved_count() > 0;
+
+    /* Waifs of classes whose waif properties have changed are brought up
+     * to date (by snapshot_waif()), as they would be when next used.
+     */
+    if (!audit && !waif_classes_changed.empty()) {
+	for (auto& n : waif_numbers)
+	    if (waif_classes_changed.count(n.first->_class))
+		waif_dirty.insert(n.first);
+	waif_classes_changed.clear();
+    }
 
     if (full) {
 	if (!audit) {
 	    b->everything = everything_changed;
 	    everything_changed = false;
-	    b->waifs_changed = waifs_changed;
-	    waifs_changed = false;
+	    b->work_waifs.swap(waif_dirty);
+	    b->deleted_waifs.swap(deleted_waifs);
 	    for (auto& d : dirty) {
 		b->work_parts[d.first] = d.second.parts;
 		b->work_slots[d.first] = d.second.slots;
@@ -433,6 +481,15 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	for (sqlite3_int64 rowid : b->deleted)
 	    b->deletes.push_back(Batch::Delete{rowid, CH_ALL});
 
+	/* Waifs freed, and those changed in place. */
+	b->deleted_waifs.swap(deleted_waifs);
+	for (sqlite3_int64 id : b->deleted_waifs)
+	    b->waif_deletes.push_back(id);
+	b->work_waifs.swap(waif_dirty);
+	for (Waif *w : b->work_waifs)
+	    if (waif_queued.insert(w).second)
+		waif_queue.push_back(w);
+
 	for (auto& w : work) {
 	    Object *o = w.first;
 	    Dirty& d = w.second;
@@ -449,20 +506,34 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	}
     }
 
-    /* Anonymous objects referred to for the first time (or, in a full
-     * batch, at all); snapshotting them may queue more.
+    /* Anonymous objects and waifs referred to for the first time (or, in
+     * a full batch, at all), and waifs that changed; snapshotting them may
+     * queue more.
      */
-    for (size_t i = 0; i < anon_queue.size(); i++) {
-	Object *o = anon_queue[i];
+    for (size_t ai = 0, wi = 0;
+	 ai < anon_queue.size() || wi < waif_queue.size(); ) {
+	if (ai < anon_queue.size()) {
+	    Object *o = anon_queue[ai++];
 
-	if (!o)
-	    continue;
-	if (!full)
-	    b->numbered.push_back(o);
-	snapshot_object(*b, o, -anon_numbers[o], CH_ALL, nullptr, nullptr);
+	    if (!o)
+		continue;
+	    if (!full)
+		b->numbered.push_back(o);
+	    snapshot_object(*b, o, -anon_numbers[o], CH_ALL, nullptr, nullptr);
+	} else {
+	    Waif *w = waif_queue[wi++];
+
+	    if (!w)
+		continue;
+	    if (!full && !b->work_waifs.count(w))
+		b->numbered_waifs.push_back(w);
+	    snapshot_waif(*b, w);
+	}
     }
     anon_queue.clear();
     anon_queued.clear();
+    waif_queue.clear();
+    waif_queued.clear();
 
     b->meta_fp = meta_fingerprint();
     if (full || b->meta_fp != last_meta) {
@@ -472,6 +543,7 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	    {"db_version", current_db_version},
 	    {"last_used_objid", last_used_objid()},
 	    {"next_anon", next_anon},
+	    {"next_waif", next_waif},
 	};
 	b->meta_text = {
 	    {"codec", codec_name},
@@ -480,31 +552,16 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	};
     }
 
-    if (full)
-	b->waifs = waif_saved_count() > 0;
-    waif_after_saving(false);
     sqlite_io = full_pass = audit_pass = false;
 
-    b->nchanged = b->work_parts.size() + b->deleted.size();
+    b->nchanged = b->work_parts.size() + b->deleted.size()
+		  + b->waifs.size() + b->waif_deletes.size();
     b->snapshot_seconds = now_seconds() - t0;
 
-    if (full)
-	return b;
-
-    bool empty = b->deletes.empty() && b->objs.empty() && b->verbs.empty()
-		 && b->propdefs.empty() && b->propvals.empty()
-		 && !b->write_runtime && !b->write_meta && b->gone.empty();
-
-    /* See stored_waifs.  (No batch is in flight, so stored_waifs is up to
-     * date.)
-     */
-    if ((!empty && (waif_seen || rt_waifs || stored_waifs))
-	|| (stored_waifs && waifs_changed)) {
-	b->needs_full = true;
-	return b;
-    }
-    waifs_changed = false;
-    if (empty) {
+    if (!full && b->deletes.empty() && b->objs.empty() && b->verbs.empty()
+	&& b->propdefs.empty() && b->propvals.empty() && b->waifs.empty()
+	&& b->waif_deletes.empty() && !b->write_runtime && !b->write_meta
+	&& b->gone.empty()) {
 	release_batch(b);
 	return nullptr;
     }
@@ -573,6 +630,11 @@ SqliteDatabase::release_batch(Batch *b, bool unchanged)
 	free_str(r.name);
 	drop(r.value);
     }
+    for (auto& r : b->waifs)
+	for (auto& p : r.props) {
+	    free_str(p.first);
+	    drop(p.second);
+	}
     delete b;
 }
 
@@ -584,13 +646,22 @@ SqliteDatabase::finish_batch(Batch *b)
 {
     bool ok = b->ok;
 
-    if (b->full)
-	stored_waifs = ok ? b->waifs : stored_waifs || b->waifs;
-
     if (ok) {
 	for (Object *o : b->gone)
 	    if (o)
 		anon_retired.insert(o);
+	if (b->full) {
+	    /* Waifs that the database no longer refers to have no row now;
+	     * if one is stored again, it gets a new number (and a row).
+	     */
+	    for (auto it = waif_numbers.begin(); it != waif_numbers.end(); )
+		if (b->written_waifs.count(it->first))
+		    ++it;
+		else {
+		    waif_dirty.erase(it->first);
+		    it = waif_numbers.erase(it);
+		}
+	}
 	if (b->write_runtime) {
 	    for (int i = 0; i < 3; i++)
 		last_runtime[i] = b->runtime[i];
@@ -640,10 +711,13 @@ SqliteDatabase::restore_changes(Batch *b)
 	if (o)
 	    dirty[o].parts |= CH_ALL;
     deleted_rows.insert(b->deleted.begin(), b->deleted.end());
+    waif_dirty.insert(b->work_waifs.begin(), b->work_waifs.end());
+    for (Waif *w : b->numbered_waifs)
+	if (w)
+	    waif_dirty.insert(w);
+    deleted_waifs.insert(b->deleted_waifs.begin(), b->deleted_waifs.end());
     if (b->everything)
 	everything_changed = true;
-    if (b->waifs_changed)
-	waifs_changed = true;
     last_meta.clear();
 }
 
@@ -761,11 +835,6 @@ SqliteDatabase::commit(const char *reason, bool wait, bool checkpoint)
 
     Batch *b = build_batch(everything_changed, false);
 
-    if (b && b->needs_full) {
-	restore_changes(b);
-	release_batch(b);
-	b = build_batch(true, false);
-    }
     last_commit = now_seconds();
     if (!b) {
 	if (!checkpoint_wanted)
@@ -792,8 +861,8 @@ SqliteDatabase::commit(const char *reason, bool wait, bool checkpoint)
 
 /* Checks that the database matches a full rewrite of the in-memory
  * database, written to a scratch in-memory database.  Rows of anonymous
- * objects that are no longer referenced may remain in the live database
- * (until the objects are freed), so only those are allowed to differ.
+ * objects and waifs that are no longer referenced may remain in the live
+ * database (until they are freed), so only those are allowed to differ.
  * There must be no batch in flight.
  */
 bool
@@ -844,6 +913,11 @@ SqliteDatabase::audit(void)
 	" FROM (SELECT * FROM main.propvals EXCEPT SELECT * FROM live.propvals)",
 	"SELECT 'propvals', 'extra or different: ' || object || ' ' || definer || ' ' || name"
 	" FROM (SELECT * FROM live.propvals WHERE object >= 0 EXCEPT SELECT * FROM main.propvals)",
+	/* A waif that is no longer stored keeps its row until it is freed. */
+	"SELECT 'waifs', 'missing or different: ' || id"
+	" FROM (SELECT * FROM main.waifs EXCEPT SELECT * FROM live.waifs)",
+	"SELECT 'waifs', 'different: ' || id FROM (SELECT * FROM live.waifs WHERE id IN"
+	" (SELECT id FROM main.waifs) EXCEPT SELECT * FROM main.waifs)",
     };
     for (size_t i = 0; ok && i < sizeof(checks) / sizeof(*checks); i++) {
 	sqlite3_stmt *st;
@@ -1050,6 +1124,76 @@ SqliteDatabase::write_anonymous(DbWriter& writer, Var v)
 	FlatFileDatabase::write_anonymous(writer, v);
     else
 	writer.write_num(anon_ref_id(v));
+}
+
+/* A waif gets a number the first time a value written to the database
+ * refers to it, and is queued so that its row is written too; in a full
+ * pass, every waif referred to is queued.
+ */
+sqlite3_int64
+SqliteDatabase::waif_ref_id(Waif *w)
+{
+    auto it = waif_numbers.find(w);
+    sqlite3_int64 n;
+
+    if (it != waif_numbers.end()) {
+	n = it->second;
+	if (!full_pass)
+	    return n;		/* already stored */
+    } else {
+	if (audit_pass) {
+	    errlog("SQLITE: AUDIT: a stored value refers to a waif that was "
+		   "never stored\n");
+	    audit_failed = true;
+	    return 0;
+	}
+	n = next_waif++;
+	waif_numbers[w] = n;
+    }
+    if (waif_queued.insert(w).second)
+	waif_queue.push_back(w);
+
+    return n;
+}
+
+/* Returns a new reference to the waif loaded as number ID. */
+Var
+SqliteDatabase::waif_from_ref_id(sqlite3_int64 id)
+{
+    auto it = waif_slot.find(id);
+
+    if (it == waif_slot.end()) {
+	Var e;
+
+	errlog("SQLITE: A stored value refers to waif %lld, which has no "
+	       "row; loading it as E_INVIND\n", (long long) id);
+	e.type = TYPE_ERR;
+	e.v.num = 0;
+	e.v.err = E_INVIND;
+	return e;
+    }
+    return var_ref(it->second);
+}
+
+/* While reading or writing the SQLite database, waifs are referred to by
+ * their numbers (except in a database from before they had rows); otherwise
+ * as in the flat file.
+ */
+Var
+SqliteDatabase::read_waif(DbReader& reader)
+{
+    if (!sqlite_io || positional_waifs)
+	return FlatFileDatabase::read_waif(reader);
+    return waif_from_ref_id(reader.read_num());
+}
+
+void
+SqliteDatabase::write_waif(DbWriter& writer, Var v)
+{
+    if (!sqlite_io)
+	FlatFileDatabase::write_waif(writer, v);
+    else
+	writer.write_num((Num) waif_ref_id(v.v.waif));
 }
 
 void

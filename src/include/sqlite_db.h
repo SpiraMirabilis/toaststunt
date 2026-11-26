@@ -8,21 +8,23 @@
  * Schema (see sqlite_db_codec.cc):
  *   meta(key, value)            schema/codec/db versions, server, last
  *                               used objid, users, next anonymous object
- *                               number
+ *                               and waif numbers
  *   runtime(id = 1, ...)        values pending finalization, the task queue
  *                               and active connections, as DbWriter text
  *   objects(id, ...)            one row per object; id < 0 is the
  *                               anonymous object number -id
  *   propdefs(object, idx, name)
  *   verbs(object, idx, ...)     with the (decompiled) source code
- *   propvals(object, definer, name, owner, perms, type, value, has_anon)
+ *   propvals(object, definer, name, owner, perms, type, value, has_anon,
+ *            has_waif)
+ *   waifs(id, class, owner, props)
  *
  * Property values (and values in general) use a hybrid encoding: `type' is
  * the type code of the text format, and `value' holds an INTEGER (int, obj,
  * err, anonymous object number or -1 for an invalid one), a REAL (float), a
  * BLOB (string, byte-exact) or NULL (clear); lists and maps are a BLOB in
  * a compact binary format.  `has_anon' is set if the value refers to an
- * anonymous object by number.
+ * anonymous object by number, and `has_waif' if it refers to a waif.
  *
  * A database is always used in place.  If the output file is not the input
  * file, the input is first copied to it; a text or JSONL input, or an
@@ -33,6 +35,14 @@
  * to the database refers to them, and are stored like other objects.  Once
  * one becomes invalid its row is deleted, but references to it keep its
  * number; a number without a row loads as an invalid object.
+ *
+ * Waifs, whose identity values share, likewise get a persistent number the
+ * first time a stored value refers to them, and a row of their own holding
+ * their class, owner and property values by name (so that changes to the
+ * class's waif properties can't shift them).  Values, including the
+ * runtime state, refer to waifs by number.  A waif's row is rewritten when
+ * its values change in place and deleted when it is freed; rows that
+ * nothing refers to any more are dropped at the next start.
  *
  * Changes are written incrementally.  The change hooks of FlatFileDatabase
  * record which parts of which objects changed.  At most once per commit
@@ -184,9 +194,11 @@ struct Batch {
 	Objid owner;
 	int perms;
 	Var value;
-	bool has_pre = false;		/* VALUE contains a waif, so it was */
-	std::string pre;		/* encoded on the main thread */
-	bool pre_has_anon = false;	/* and refers to an anonymous object */
+    };
+    struct WaifRow {
+	sqlite3_int64 id;
+	Objid _class, owner;
+	std::vector<std::pair<const char *, Var> > props;	/* name, value */
     };
     struct Delete {
 	sqlite3_int64 rowid;
@@ -195,8 +207,6 @@ struct Batch {
 
     /* What to write, in this order. */
     bool full = false;			/* first delete everything */
-    bool needs_full = false;		/* not to be run: rebuild it as a
-					 * full batch (see stored_waifs) */
     bool write_runtime = false;
     std::string runtime[3];
     std::vector<Delete> deletes;
@@ -204,13 +214,17 @@ struct Batch {
     std::vector<VerbRow> verbs;
     std::vector<PropdefRow> propdefs;
     std::vector<PropvalRow> propvals;
+    std::vector<sqlite3_int64> waif_deletes;
+    std::vector<WaifRow> waifs;
     bool write_meta = false;
     std::vector<std::pair<std::string, std::string> > meta_text;
     std::vector<std::pair<std::string, sqlite3_int64> > meta_int;
     bool checkpoint = false;		/* also checkpoint the WAL */
 
-    /* How the writer encodes references to anonymous objects. */
+    /* How the writer encodes references to anonymous objects and waifs.
+     * (The waifs are kept alive by the values that refer to them.) */
     std::unordered_map<Object *, Objid> anon_refs;
+    std::unordered_map<Waif *, sqlite3_int64> waif_refs;
 
     /* Results, set by whoever runs the batch. */
     bool ok = false;
@@ -228,8 +242,10 @@ struct Batch {
     std::set<sqlite3_int64> deleted;
     std::vector<Object *> gone;
     std::vector<Object *> numbered;	/* anonymous objects first numbered */
-    bool waifs = false;			/* a full batch writing waifs */
-    bool waifs_changed = false;		/* was waifs_changed */
+    std::unordered_set<Waif *> work_waifs;	/* changed waifs taken */
+    std::vector<Waif *> numbered_waifs;	/* waifs first numbered */
+    std::set<sqlite3_int64> deleted_waifs;
+    std::unordered_set<Waif *> written_waifs;	/* by a full batch */
     std::string meta_fp;
 };
 
@@ -251,7 +267,10 @@ public:
     Var read_anonymous(DbReader& reader) override;
     void write_anonymous(DbWriter& writer, Var v) override;
     void free_anonymous_object(AnonObject *obj) override;
+    Var read_waif(DbReader& reader) override;
+    void write_waif(DbWriter& writer, Var v) override;
     void note_waif_changed(Waif *w) override;
+    void note_waif_freed(Waif *w) override;
 
 protected:
     Objid anon_ref_id(Var v) override;
@@ -262,6 +281,8 @@ protected:
     void note_changed_verb(Object *o, int index) override;
     void note_destroyed(Object *o) override;
     void note_all_changed(void) override;
+    void note_waifs_renamed(void) override;
+    void note_waif_propdefs_cleared(Object *o) override;
 
     void fault_program(Object *o, int index) override;
     std::string stored_source(Object *o, int index) override;
@@ -274,12 +295,13 @@ private:
     void snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
 			 unsigned parts, const std::set<int> *slots,
 			 const std::set<int> *verbs);
-    Var snapshot_value(Batch& b, Var v, std::string *pre, bool *pre_anon);
-    static bool contains_waif(Var v);
-    void number_anons(Batch& b, Var v);
+    Var snapshot_value(Batch& b, Var v);
+    void snapshot_waif(Batch& b, Waif *w);
+    void number_refs(Batch& b, Var v);
     bool finish_batch(Batch *b);
     void restore_changes(Batch *b);
     void forget_in_flight(Object *o);
+    void forget_waif_in_flight(Waif *w);
     void release_batch(Batch *b, bool unchanged = false);
     void submit(Batch *b);
     Batch *reap(bool wait);
@@ -306,10 +328,12 @@ private:
     bool read_code(sqlite3_int64 rowid, int index, std::string *source);
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
-    static bool bind_value(Stmt& s, int type_col, Var v, Batch& b);
+    static int bind_value(Stmt& s, int type_col, Var v, Batch& b);
     static bool run_batch(SqlConn& c, Batch& b);
     sqlite3_int64 rowid_of(Object *o);
     bool anon_still_valid(Object *o);
+    sqlite3_int64 waif_ref_id(Waif *w);
+    Var waif_from_ref_id(sqlite3_int64 id);
 
     /* Files and mode. */
     char *db_path = nullptr;		/* the SQLite database we write */
@@ -356,17 +380,19 @@ private:
     std::set<sqlite3_int64> deleted_rows;
     bool everything_changed = false;
 
-    /* Until waifs have rows of their own, they are written only by full
-     * batches, which number them consistently (see write_waif() and
-     * read_waif()), and values containing them are encoded on the main
-     * thread, since waifs change in place.  While any waif is stored,
-     * every batch is a full one, and an incremental batch that would write
-     * one is rebuilt as one.
-     */
-    bool stored_waifs = false;		/* the database holds waifs */
-    bool waifs_changed = false;		/* in place, since the last batch */
-    bool waif_seen = false;		/* by snapshot_value(), while
-					 * building an incremental batch */
+    /* Waifs (see waif_ref_id()). */
+    std::unordered_map<Waif *, sqlite3_int64> waif_numbers;
+    sqlite3_int64 next_waif = 1;
+    std::unordered_set<Waif *> waif_queued;
+    std::vector<Waif *> waif_queue;	/* referenced, still to snapshot */
+    std::unordered_set<Waif *> waif_dirty;	/* changed since the last batch */
+    std::set<sqlite3_int64> deleted_waifs;	/* freed since the last batch */
+    std::unordered_set<Objid> waif_classes_changed;	/* whose waifs may
+					 * need bringing up to date */
+    std::unordered_map<sqlite3_int64, Var> waif_slot;	/* while loading */
+    bool positional_waifs = false;	/* loading an older database, which
+					 * stored waifs as the text format
+					 * does */
     std::string last_runtime[3];	/* as last committed */
     bool runtime_written = false;
     std::string last_meta;		/* meta_fingerprint() as last written */

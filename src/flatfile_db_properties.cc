@@ -139,6 +139,7 @@ FlatFileDatabase::insert_prop2(Var obj, int pos, Pval pval)
 
     free_waif_propdefs((WaifPropdefs*)o->waif_propdefs);
     o->waif_propdefs = nullptr;
+    note_waif_propdefs_cleared(o);
 
     for (i = 0; i < pos; i++)
         new_propval[i] = o->propval[i];
@@ -265,6 +266,9 @@ FlatFileDatabase::rename_waif_prop_recursively(Var root, const char *old, const 
     }
 
     free_var(descendants);
+
+    /* Waifs that share those propdefs now see the new name. */
+    note_waifs_renamed();
 }
 
 int
@@ -310,6 +314,7 @@ FlatFileDatabase::remove_prop2(Var obj, int pos)
 
     free_waif_propdefs((WaifPropdefs *)o->waif_propdefs);
     o->waif_propdefs = nullptr;
+    note_waif_propdefs_cleared(o);
 
     free_var(o->propval[pos].var);  /* free deleted property */
 
@@ -975,6 +980,7 @@ FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancest
         offset += o->propdefs.cur_length;
         free_waif_propdefs((WaifPropdefs*)o->waif_propdefs);
         o->waif_propdefs = nullptr;
+        note_waif_propdefs_cleared(o);
     }
     new_count = new_offsets[i1 - 1] = offset;
 

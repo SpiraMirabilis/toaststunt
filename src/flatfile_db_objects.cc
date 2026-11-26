@@ -35,6 +35,7 @@
 #include "server.h"
 #include "storage.h"
 #include "utils.h"
+#include "waif.h"
 #include "dependencies/xtrapbits.h"
 #include "map.h"
 #include "options.h"
@@ -366,6 +367,20 @@ FlatFileDatabase::destroy_object(Objid oid)
 
     myfree(objects[oid], M_OBJECT);
     objects[oid] = nullptr;
+}
+
+/* Waifs are written in full where a dump first reaches them (see
+ * waif.cc). */
+Var
+FlatFileDatabase::read_waif(DbReader& reader)
+{
+    return ::read_waif(reader);
+}
+
+void
+FlatFileDatabase::write_waif(DbWriter& writer, Var v)
+{
+    ::write_waif(writer, v);
 }
 
 Var

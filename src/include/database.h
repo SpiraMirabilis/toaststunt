@@ -481,10 +481,13 @@ public:
 				 */
 
     virtual void note_waif_changed(Waif *) {}
-				/* Called after a property value of a waif
-				 * changes in place.  (Other changes to stored
-				 * state go through this interface.)
-				 */
+				/* Called after a waif's property values change
+				 * in place (they may be assigned, or dropped
+				 * when the waif catches up with its class).
+				 * Other changes to stored state go through
+				 * this interface. */
+    virtual void note_waif_freed(Waif *) {}
+				/* Called just before a waif is freed. */
 
     virtual int add_propdef(Var obj, const char *pname,
     			  Var value, Objid owner,
@@ -721,6 +724,10 @@ public:
 				/* Called by DbReader / DbWriter when a value
 				 * of type TYPE_ANON is read or written.
 				 */
+
+    virtual Var read_waif(DbReader&) = 0;
+    virtual void write_waif(DbWriter&, Var) = 0;
+				/* Likewise for TYPE_WAIF. */
 
     /**** statistics ****/
 

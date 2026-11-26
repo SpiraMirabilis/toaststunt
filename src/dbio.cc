@@ -150,7 +150,7 @@ DbReader::read_var()
     int i, l = read_num();
 
     if (l == waif_conversion_type && waif_conversion_type != _TYPE_WAIF)
-        return read_waif(*this);
+        return db->read_waif(*this);
 
     Var r;
     if (l == (int) TYPE_ANY && _version == DBV_Prehistory)
@@ -204,7 +204,7 @@ DbReader::read_var()
             r = db->read_anonymous(*this);
             break;
         case _TYPE_WAIF:
-            r = read_waif(*this);
+            r = db->read_waif(*this);
             break;
         case TYPE_BOOL:
             r.v.truth = read_num();
@@ -388,7 +388,7 @@ DbWriter::write_var(Var v)
             db->write_anonymous(*this, v);
             break;
         case TYPE_WAIF:
-            write_waif(*this, v);
+            db->write_waif(*this, v);
             break;
         case TYPE_BOOL:
             write_num(v.v.truth);

@@ -25,6 +25,8 @@
 #include "streams.h"
 #include "utils.h"
 #include "dbio.h"
+#include <algorithm>
+#include <string>
 #include <vector>
 
 #include "waif.h"
@@ -371,6 +373,8 @@ static void
 invalidate_waif(Waif *waif)
 {
     int cnt;
+
+    db->note_waif_changed(waif);
     cnt = count_waif_propvals(waif);
     free_waif_propdefs(waif->propdefs);
     waif->propdefs = nullptr;
@@ -430,6 +434,7 @@ update_waif_propdefs(Waif *waif)
 
     old = waif->propdefs;
     waif->propdefs = ref_waif_propdefs((WaifPropdefs *)db->waif_propdefs(_class));
+    db->note_waif_changed(waif);	/* values may be dropped */
 
     /* If the waif is totally undifferentiated, there's no need for
      * any remapping, is there?
@@ -562,6 +567,7 @@ free_waif(Waif *waif)
 {
     int i, cnt;
 
+    db->note_waif_freed(waif);
     waif_class_count[waif->_class]--;
     if (waif_class_count[waif->_class] <= 0)
         waif_class_count.erase(waif->_class);
@@ -1123,6 +1129,101 @@ read_waif(DbReader& in)
     (void) in.read_string();  /* XXX 1.9 terminator */
 
     return res;
+}
+
+/* For a backend that stores waifs by identity rather than in the order a
+ * dump reaches them (see sqlite_db.cc).
+ */
+
+void
+waif_props(Waif *w, std::vector<std::pair<const char *, Var>>& out)
+{
+    update_waif_propdefs(w);
+    if (!w->propdefs)
+        return;
+
+    Var *val = w->propvals;
+    for (int i = 0; i < w->propdefs->length; ++i) {
+        if (i >= N_MAPPABLE_PROPS || PROP_MAPPED(w->map, i)) {
+            if (val->type != TYPE_CLEAR)
+                out.push_back(std::make_pair(w->propdefs->defs[i].name, *val));
+            ++val;
+        }
+    }
+}
+
+Var
+waif_restore(Objid _class, Objid owner)
+{
+    Var res;
+
+    res.type = TYPE_WAIF;
+    res.v.waif = (Waif *) mymalloc(sizeof(Waif), M_WAIF);
+    res.v.waif->waif_save_index = ~0UL;
+    res.v.waif->propdefs = nullptr;
+    res.v.waif->propvals = nullptr;
+    res.v.waif->_class = _class;
+    res.v.waif->owner = owner;
+    for (int i = 0; i < WAIF_MAPSZ; ++i)
+        res.v.waif->map[i] = 0;
+    ++waif_count;
+    waif_class_count[_class]++;
+
+    return res;
+}
+
+void
+waif_restore_props(Waif *w, std::vector<std::pair<std::string, Var>>& props)
+{
+    std::vector<std::pair<int, Var>> vals;
+
+    if (!db->valid(w->_class)) {
+        /* As waif_after_loading() leaves such a waif: no propdefs. */
+        for (auto& p : props)
+            free_var(p.second);
+        props.clear();
+        return;
+    }
+    if (!db->waif_propdefs(w->_class))
+        gen_waif_propdefs(w->_class);
+    WaifPropdefs *pd = (WaifPropdefs *) db->waif_propdefs(w->_class);
+    w->propdefs = ref_waif_propdefs(pd);
+
+    for (auto& p : props) {
+        int i;
+
+        for (i = 0; i < pd->length; ++i)
+            if (!strcasecmp(pd->defs[i].name, p.first.c_str()))
+                break;
+        if (i < pd->length && p.second.type != TYPE_CLEAR)
+            vals.push_back(std::make_pair(i, p.second));
+        else
+            free_var(p.second);
+    }
+    props.clear();
+    std::sort(vals.begin(), vals.end(),
+              [](const std::pair<int, Var>& a, const std::pair<int, Var>& b) {
+                  return a.first < b.first;
+              });
+    for (size_t k = 1; k < vals.size(); k++)
+        if (vals[k].first == vals[k - 1].first)
+            panic_moo("waif_restore_props(): a property given twice");
+
+    Var waif;
+    waif.type = TYPE_WAIF;
+    waif.v.waif = w;
+    waif_undump_finish(waif, pd->length, vals);
+}
+
+bool
+waif_invalidate_if_self_referential(Waif *w)
+{
+    Var me = Var::new_waif(w);
+
+    if (!w->propdefs || !refers_to(me, me, false))
+        return false;
+    invalidate_waif(w);
+    return true;
 }
 
 void

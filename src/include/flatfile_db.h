@@ -237,6 +237,8 @@ public:
 
     Var read_anonymous(DbReader& reader) override;
     void write_anonymous(DbWriter& writer, Var v) override;
+    Var read_waif(DbReader& reader) override;
+    void write_waif(DbWriter& writer, Var v) override;
     Var verb_cache_stats(void) override;
     void log_cache_stats(void) override;
     Var ancestors(Var, bool) override;
@@ -271,6 +273,15 @@ protected:
     virtual void note_destroyed(Object *o) {}
     virtual void note_all_changed(void) {}
 				/* e.g. after renumbering an object */
+    virtual void note_waifs_renamed(void) {}
+				/* A waif property was renamed in the shared
+				 * waif propdefs of some classes, so the names
+				 * of existing waifs' values may have changed. */
+    virtual void note_waif_propdefs_cleared(Object *o) {}
+				/* O's waif properties may have changed (its
+				 * own, or those it inherits), so its waifs
+				 * will be brought up to date when next used
+				 * (see update_waif_propdefs()). */
 
     /* Lazy loading.  A backend that keeps the object graph on disk may
      * leave a verb's program unloaded, marking it with `unloaded_program',
