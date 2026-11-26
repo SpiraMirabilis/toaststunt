@@ -216,7 +216,7 @@ finish_specials:
     if (pc.prep != PREP_NONE) {
         pc.prepstr = build_string(pend - pstart + 1, argv + pstart);
         pc.iobjstr = build_string(argc - (pend + 1), argv + (pend + 1));
-        pc.iobj = match_object(user, pc.iobjstr.c_str());
+        pc.iobj = match_object(user, pc.iobjstr);
     } else {
         pc.prepstr = str_dup("");
         pc.iobjstr = str_dup("");
@@ -229,7 +229,7 @@ finish_specials:
         pc.dobj = NOTHING;
     } else {
         pc.dobjstr = build_string(dlen, argv + 1);
-        pc.dobj = match_object(user, pc.dobjstr.c_str());
+        pc.dobj = match_object(user, pc.dobjstr);
     }
 
     free(buf);

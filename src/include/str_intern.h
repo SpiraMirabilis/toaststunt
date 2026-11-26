@@ -22,6 +22,6 @@ extern void str_intern_close(void);
    possibly share storage. */
 #include "storage.h"
 
-extern Str str_intern(const char *s);
+extern Str str_intern(StrView s);
 
 #endif

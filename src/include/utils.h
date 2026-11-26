@@ -31,9 +31,26 @@
 
 #define Arraysize(x) (sizeof(x) / sizeof(*x))
 
-extern int verbcasecmp(const char *verb, const char *word);
+/* Comparing MOO strings by content.  The `case' versions ignore the case
+ * of letters, as MOO's `==' does.  The ordering functions return a
+ * negative, zero or positive number; a string sorts before any longer
+ * string that starts with it.
+ */
+extern int str_cmp(StrView, StrView);
+extern int str_casecmp(StrView, StrView);
+extern bool str_eq(StrView, StrView);
+extern bool str_caseeq(StrView, StrView);
 
-extern unsigned str_hash(const char *);
+/* Does `s' start with `prefix'? */
+extern bool str_has_prefix(StrView s, StrView prefix, int case_matters);
+
+/* Does `word' match one of the space-separated names in `verb', each of
+ * which may contain `*' as described for verb names?
+ */
+extern int verbcasecmp(StrView verb, StrView word);
+
+/* A hash that is the same for strings that differ only in case. */
+extern unsigned str_hash(StrView);
 
 extern void complex_free_var(Var);
 extern Var complex_var_ref(Var);
@@ -71,11 +88,11 @@ extern int is_true(Var v);
 extern int compare(Var lhs, Var rhs, int case_matters);
 extern int equality(Var lhs, Var rhs, int case_matters);
 
-extern void stream_add_strsub(Stream *, const char *, const char *, const char *, int);
-extern int strindex(const char *, int, const char *, int, int);
-extern int strrindex(const char *, int, const char *, int, int);
+extern void stream_add_strsub(Stream *, StrView source, StrView what, StrView with, int case_counts);
+extern int strindex(StrView source, StrView what, int case_counts);
+extern int strrindex(StrView source, StrView what, int case_counts);
 
-extern const char *strtr(const char *, int, const char *, int, const char *, int, int);
+extern Stream *strtr(StrView source, StrView from, StrView to, int case_counts);
 
 extern Var get_system_property(const char *);
 extern Objid get_system_object(const char *);
@@ -85,11 +102,11 @@ extern int value_bytes_depth(Var, int depth);
 
 extern void stream_add_raw_bytes_to_clean(Stream *, const char *buffer, int buflen);
 extern const char *raw_bytes_to_clean(const char *buffer, int buflen);
-extern const char *clean_to_raw_bytes(const char *binary, int *rawlen);
+extern const char *clean_to_raw_bytes(StrView binary, int *rawlen);
 
 extern void stream_add_raw_bytes_to_binary(Stream *, const char *buffer, int buflen);
 extern const char *raw_bytes_to_binary(const char *buffer, int buflen);
-extern const char *binary_to_raw_bytes(const char *binary, int *rawlen);
+extern const char *binary_to_raw_bytes(StrView binary, int *rawlen);
 
 extern Var anonymizing_var_ref(Var v, Objid progr);
 				/* To be used in places where you

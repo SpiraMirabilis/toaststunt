@@ -340,7 +340,7 @@ mysql_connection_status(MYSQL_CONN *wrapper)
 static bool
 str_is(Var v, const char *s)
 {
-    return v.type == TYPE_STR && !strcmp(v.v.str.c_str(), s);
+    return v.type == TYPE_STR && !str_cmp(v.v.str, s);
 }
 
 /* mapforeach() callback that sets connection options. */
@@ -656,11 +656,15 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_PERM);
     }
     Objid cid = next_mysql_connection - 1;
-    const char *hostname = arglist.v.list[1].v.str.c_str();
+    const char *hostname = str_c_text(arglist.v.list[1].v.str);
     const int port = arglist.v.list[2].v.num;
-    const char *username = arglist.v.list[3].v.str.c_str();
-    const char *password = arglist.v.list[4].v.str.c_str();
-    const char *dbname = arglist.v.list[5].v.str.c_str();
+    const char *username = str_c_text(arglist.v.list[3].v.str);
+    const char *password = str_c_text(arglist.v.list[4].v.str);
+    const char *dbname = str_c_text(arglist.v.list[5].v.str);
+    if (!hostname || !username || !password || !dbname) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
     if (arglist.v.list[0].v.num == 6)
         cid = arglist.v.list[6].v.obj;
 

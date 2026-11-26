@@ -169,6 +169,15 @@ parse_prefix(const char *prefix, size_t prefix_length,
 
 static char digits[] = "0123456789ABCDEF";
 
+/* The string as C text, or "" (which names no algorithm) if it holds a NUL. */
+static const char *
+c_text_or_empty(Str s)
+{
+    const char *t = str_c_text(s);
+
+    return t ? t : "";
+}
+
 /* Nettle 4.0 dropped the length argument from the *_digest functions
  * (the output length is now fixed by the algorithm). */
 #if defined(NETTLE_VERSION_MAJOR) && NETTLE_VERSION_MAJOR >= 4
@@ -241,9 +250,14 @@ bf_salt(Var arglist, Byte next, void *vdata, Objid progr)
     Var r;
     package p;
 
-    const char *prefix = arglist.v.list[1].v.str.c_str();
+    const char *prefix = arglist.v.list[1].v.str.data();
     size_t prefix_length = arglist.v.list[1].v.str.bytes();
-    const char *input = arglist.v.list[2].v.str.c_str();
+    const char *input = str_c_text(arglist.v.list[2].v.str);
+
+    if (!str_c_text(arglist.v.list[1].v.str) || !input) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
 
     const char *rest;
     size_t rest_length;
@@ -328,8 +342,12 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
         salt = temp;
         salt_length = 2;
     } else {
-        salt = arglist.v.list[2].v.str.c_str();
+        salt = str_c_text(arglist.v.list[2].v.str);
         salt_length = arglist.v.list[2].v.str.bytes();
+        if (!salt) {
+            free_var(arglist);
+            return make_error_pack(E_INVARG);
+        }
     }
 
     const char *rest;
@@ -358,9 +376,10 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
         errno = 0;
 
         char output[64];
-        char *ret = _crypt_blowfish_rn(arglist.v.list[1].v.str.c_str(), salt, output, sizeof(output));
+        const char *key = str_c_text(arglist.v.list[1].v.str);
+        char *ret = key ? _crypt_blowfish_rn(key, salt, output, sizeof(output)) : nullptr;
 
-        if (errno) {
+        if (!key || errno) {
             free_var(arglist);
             return make_error_pack(E_INVARG);
         }
@@ -370,7 +389,8 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
     }
     else {
         /* crypt() may return NULL for a setting it rejects (e.g. libxcrypt). */
-        const char *hashed = crypt(arglist.v.list[1].v.str.c_str(), salt);
+        const char *key = str_c_text(arglist.v.list[1].v.str);
+        const char *hashed = key ? crypt(key, salt) : nullptr;
         if (!hashed) {
             free_var(arglist);
             return make_error_pack(E_INVARG);
@@ -401,8 +421,8 @@ bf_string_hash(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var r;
     int nargs = arglist.v.list[0].v.num;
-    const char *str = arglist.v.list[1].v.str.c_str();
-    const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
+    const char *str = arglist.v.list[1].v.str.data();
+    const char *algo = (1 < nargs) ? c_text_or_empty(arglist.v.list[2].v.str) : "sha256";
     int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 #define CASE(op, temp)                          \
@@ -439,8 +459,8 @@ bf_binary_hash(Var arglist, Byte next, void *vdata, Objid progr)
         Var r;
         int length;
         int nargs = arglist.v.list[0].v.num;
-        const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &length);
-        const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
+        const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &length);
+        const char *algo = (1 < nargs) ? c_text_or_empty(arglist.v.list[2].v.str) : "sha256";
         int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 #define CASE(op, temp)                          \
@@ -486,7 +506,7 @@ bf_value_hash(Var arglist, Byte next, void *vdata, Objid progr)
     try {
         Var r;
         int nargs = arglist.v.list[0].v.num;
-        const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
+        const char *algo = (1 < nargs) ? c_text_or_empty(arglist.v.list[2].v.str) : "sha256";
         int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
         unparse_value(s, arglist.v.list[1]);
@@ -533,14 +553,14 @@ bf_string_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         Var r;
 
         int nargs = arglist.v.list[0].v.num;
-        const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
+        const char *algo = (2 < nargs) ? c_text_or_empty(arglist.v.list[3].v.str) : "sha256";
         int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
-        const char *str = arglist.v.list[1].v.str.c_str();
+        const char *str = arglist.v.list[1].v.str.data();
         int str_length = arglist.v.list[1].v.str.bytes();
 
         int key_length;
-        const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
+        const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
 
         if (!key) {
             p = make_error_pack(E_INVARG);
@@ -589,11 +609,11 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         Var r;
 
         int nargs = arglist.v.list[0].v.num;
-        const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
+        const char *algo = (2 < nargs) ? c_text_or_empty(arglist.v.list[3].v.str) : "sha256";
         int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
         int bytes_length;
-        const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &bytes_length);
+        const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &bytes_length);
 
         if (!bytes) {
             p = make_error_pack(E_INVARG);
@@ -604,7 +624,7 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
             bytes = bytes_new;
 
             int key_length;
-            const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
+            const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
 
             if (!key) {
                 free((void *) bytes);
@@ -656,7 +676,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         Var r;
 
         int nargs = arglist.v.list[0].v.num;
-        const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
+        const char *algo = (2 < nargs) ? c_text_or_empty(arglist.v.list[3].v.str) : "sha256";
         int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
         unparse_value(s, arglist.v.list[1]);
@@ -664,7 +684,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         int lit_length = stream_length(s);
 
         int key_length;
-        const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
+        const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
 
         if (!key) {
             free(lit);

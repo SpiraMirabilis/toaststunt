@@ -1074,8 +1074,11 @@ open_connection(Var arglist, int *read_fd, int *write_fd,
              arglist.v.list[2].type != TYPE_INT)
         return make_error_pack(E_TYPE);
 
-    const char *host_name = arglist.v.list[1].v.str.c_str();
+    const char *host_name = str_c_text(arglist.v.list[1].v.str);
     int host_port = arglist.v.list[2].v.num;
+
+    if (!host_name)
+        return make_error_pack(E_INVARG);
 
     memset(&hint, 0, sizeof hint);
     hint.ai_family = use_ipv6 ? AF_INET6 : AF_INET;
@@ -1398,9 +1401,9 @@ enqueue_output(network_handle nh, const char *line, int line_length, int add_eol
 }
 
 int
-network_send_line(network_handle nh, const char *line, int flush_ok, bool send_newline)
+network_send_line(network_handle nh, StrView line, int flush_ok, bool send_newline)
 {
-    return enqueue_output(nh, line, strlen(line), send_newline, flush_ok);
+    return enqueue_output(nh, line.p, line.len, send_newline, flush_ok);
 }
 
 int

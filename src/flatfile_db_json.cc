@@ -312,12 +312,10 @@ b64_decode(const std::string& in, std::string& out)
  * {"bytes":"<base64>"}.
  */
 static void
-gen_moo_string(JsonWriter& g, const char *s)
+gen_moo_string(JsonWriter& g, StrView str)
 {
-    size_t len = s ? strlen(s) : 0;
-
-    if (!s)
-	s = "";
+    const char *s = str.p ? str.p : "";
+    size_t len = str.len;
     if (valid_utf8((const unsigned char *) s, len))
 	g.string(s, len);
     else {
@@ -376,7 +374,7 @@ gen_value(JsonWriter& g, Var v, const FlatFileDatabase::AnonResolver& anon)
 	gen_int(g, v.v.num);
 	break;
     case TYPE_STR:
-	gen_moo_string(g, v.v.str.c_str());
+	gen_moo_string(g, StrView(v.v.str));
 	break;
     case TYPE_OBJ:
 	gen_tagged_int(g, "obj", v.v.obj);
@@ -542,7 +540,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     gen_key(g, "id");
     gen_int(g, oid);
     gen_key(g, "name");
-    gen_moo_string(g, o->name.c_str());
+    gen_moo_string(g, StrView(o->name));
     gen_key(g, "flags");
     gen_int(g, o->flags);
     gen_key(g, "owner");
@@ -566,7 +564,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 
 	g.begin_object();
 	gen_key(g, "names");
-	gen_moo_string(g, v->name.c_str());
+	gen_moo_string(g, StrView(v->name));
 	gen_key(g, "owner");
 	gen_int(g, v->owner);
 	gen_key(g, "flags");
@@ -590,7 +588,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 	    g.begin_array();
 	    for (; (nl = source.find('\n', start)) != std::string::npos;
 		 start = nl + 1)
-		gen_moo_string(g, source.substr(start, nl - start).c_str());
+		gen_moo_string(g, StrView(source.substr(start, nl - start)));
 	    g.end_array();
 	} else
 	    g.null();
@@ -601,7 +599,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     gen_key(g, "propdefs");
     g.begin_array();
     for (i = 0; i < o->propdefs.cur_length; i++)
-	gen_moo_string(g, o->propdefs.l[i].name.c_str());
+	gen_moo_string(g, StrView(o->propdefs.l[i].name));
     g.end_array();
 
     std::vector<std::pair<Object *, int> > layout;
@@ -633,7 +631,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 	else
 	    gen_tagged_int(g, "obj", definer->id);
 	gen_key(g, "name");
-	gen_moo_string(g, definer->propdefs.l[layout[i].second].name.c_str());
+	gen_moo_string(g, StrView(definer->propdefs.l[layout[i].second].name));
 	gen_key(g, "value");
 	json_gen_value(g, p->var);
 	gen_key(g, "owner");
@@ -720,11 +718,11 @@ FlatFileDatabase::write_json_file(FILE *f, const char *reason)
 	    gen_key(g, "t");
 	    gen_key(g, "runtime");
 	    gen_key(g, "pending_finalization");
-	    gen_moo_string(g, pending.c_str());
+	    gen_moo_string(g, StrView(pending));
 	    gen_key(g, "task_queue");
-	    gen_moo_string(g, tasks.c_str());
+	    gen_moo_string(g, StrView(tasks));
 	    gen_key(g, "connections");
-	    gen_moo_string(g, conns.c_str());
+	    gen_moo_string(g, StrView(conns));
 	    g.end_object();
 	    line.finish();
 	}
@@ -1096,7 +1094,7 @@ as_moo_string(const JNode& n)
 static Str
 interned(const std::string& s)
 {
-    return str_intern(s.c_str());
+    return str_intern(s);
 }
 
 Var
@@ -1203,6 +1201,24 @@ FlatFileDatabase::json_value(const JNode& n)
     }
 }
 
+/* The DB format version of the runtime-state text being loaded: the
+ * version recorded in the file it came from.  (Text written before
+ * DBV_Unicode must not have its strings decoded.)
+ */
+static DB_Version runtime_text_version = current_db_version;
+
+/* Is DB format version V one whose JSONL and SQLite files we can load?
+ * Remembers it for the runtime-state text.
+ */
+bool
+FlatFileDatabase::accept_stored_db_version(long long v)
+{
+    if (v != DBV_Bool && v != current_db_version)
+        return false;
+    runtime_text_version = (DB_Version) v;
+    return true;
+}
+
 /* Runs a RuntimeState reader over TEXT.  Returns its result. */
 static int
 replay_runtime(const std::function<int(DbReader&)>& read,
@@ -1218,7 +1234,7 @@ replay_runtime(const std::function<int(DbReader&)>& read,
     if (!mem)
 	return 0;
     {
-	DbReader r(mem, current_db_version);
+	DbReader r(mem, runtime_text_version);
 	ok = read(r);
     }
     fclose(mem);
@@ -1333,9 +1349,9 @@ FlatFileDatabase::json_read_object(const JNode& rec, Object *o, bool anonymous,
     o->propdefs.l = n ? (Propdef *) mymalloc(n * sizeof(Propdef), M_PROPDEF) : 0;
     for (int i = 0; i < n; i++) {
 	o->propdefs.l[i] = priv_new_propdef(interned(as_moo_string(propdefs.items[i])));
-#define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) !str_casecmp(o->propdefs.l[i].name, #property) ||
 	if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
-	    oklog("DB_WARNING: Property #%" PRIdN ".%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_str());
+	    oklog("DB_WARNING: Property #%" PRIdN ".%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_trunc());
 #undef CHECK_PROP_NAME
     }
 
@@ -1376,7 +1392,8 @@ FlatFileDatabase::json_place_propvals(Object *o,
      */
     priv_property_layout(o, layout);
     for (size_t i = 0; i < layout.size(); i++) {
-	std::string name = layout[i].first->propdefs.l[layout[i].second].name.c_str();
+	std::string name(layout[i].first->propdefs.l[layout[i].second].name.data(),
+			     layout[i].first->propdefs.l[layout[i].second].name.bytes());
 	for (size_t k = 0; k < name.size(); k++)
 	    name[k] = tolower((unsigned char) name[k]);
 	slot_of[std::make_pair(layout[i].first, name)] = i;
@@ -1460,7 +1477,7 @@ FlatFileDatabase::read_json_file(FILE *f)
 	    throw json_load_error("not a stunt-jsonl header");
 	if (int_field(rec, "version") != json_format_version)
 	    throw json_load_error("unsupported stunt-jsonl version");
-	if (int_field(rec, "db_version") != current_db_version)
+	if (!accept_stored_db_version(int_field(rec, "db_version")))
 	    throw json_load_error("unsupported db_version");
 
 	const JNode& users = need(rec, "users");

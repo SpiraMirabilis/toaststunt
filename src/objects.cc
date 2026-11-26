@@ -1113,7 +1113,7 @@ static void locate_by_name_callback(Var arglist, Var *ret)
 
         object.v.obj = x;
         db->find_property(object, "name", &name);
-        if (strindex(name.v.str.c_str(), name.v.str.bytes(), arglist.v.list[1].v.str.c_str(), string_length, case_matters))
+        if (strindex(name.v.str, arglist.v.list[1].v.str, case_matters))
             tmp.push_back(x);
         free_var(name);
     }

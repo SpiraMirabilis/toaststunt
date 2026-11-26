@@ -372,7 +372,8 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     Var v;
     int i, c;
     FOR_EACH(v, arglist.v.list[1], i, c) {
-        if (TYPE_STR != v.type) {
+        /* a command line cannot hold a NUL */
+        if (TYPE_STR != v.type || !str_c_text(v.v.str)) {
             pack = make_error_pack(E_INVARG);
             goto free_arglist;
         }
@@ -384,7 +385,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     /* check the path */
-    cmd = arglist.v.list[1].v.list[1].v.str.c_str();
+    cmd = arglist.v.list[1].v.list[1].v.str.data();
     if (0 == strlen(cmd)) {
         pack = make_raise_pack(E_INVARG, "Invalid path", var_ref(zero));
         goto free_arglist;
@@ -404,7 +405,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
         // Use our own i and c here because i gets reused later.
         int env_i, env_c;
         FOR_EACH(v, arglist.v.list[3], env_i, env_c) {
-            if (v.type != TYPE_STR) {
+            if (v.type != TYPE_STR || !str_c_text(v.v.str)) {
                 pack = make_error_pack(E_INVARG);
                 goto free_arglist;
             }
@@ -423,7 +424,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     in = nullptr;
     len = 0;
     if (listlength(arglist) > 1) {
-        if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &len)) == nullptr) {
+        if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str, &len)) == nullptr) {
             pack = make_error_pack(E_INVARG);
             goto free_cmd;
         }
@@ -458,7 +459,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 
     args = (const char **)mymalloc(sizeof(const char *) * i, M_ARRAY);
     FOR_EACH(v, arglist.v.list[1], i, c)
-    args[i - 1] = strdup(v.v.str.c_str());
+    args[i - 1] = strdup(v.v.str.data());
     args[i - 1] = nullptr;
 
 
@@ -468,7 +469,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     env[0] = strdup("PATH=/bin:/usr/bin");
     if (listlength(arglist) >= 3) {
         FOR_EACH(v, arglist.v.list[3], i, c)
-        env[i] = strdup(v.v.str.c_str());
+        env[i] = strdup(v.v.str.data());
         env[i] = nullptr;
     } else {
         env[1] = nullptr;
@@ -558,10 +559,10 @@ deal_with_child_exit(void)
             v.v.list[1].v.num = tw->code;
             stdout_readable(tw->fout, tw);
             v.v.list[2].type = TYPE_STR;
-            v.v.list[2].v.str = str_dup(reset_stream(tw->sout));
+            v.v.list[2].v.str = str_from_stream(tw->sout);
             stderr_readable(tw->ferr, tw);
             v.v.list[3].type = TYPE_STR;
-            v.v.list[3].v.str = str_dup(reset_stream(tw->serr));
+            v.v.list[3].v.str = str_from_stream(tw->serr);
 
             resume_task(tw->the_vm, v);
         }

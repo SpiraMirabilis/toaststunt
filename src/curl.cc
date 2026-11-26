@@ -242,24 +242,43 @@ parse_one_header(Var key, Var value, void *data, int first)
         return 1;
     }
 
-    if (value.type == TYPE_STR)
-        return add_request_header(st, key.v.str.c_str(), value.v.str.c_str());
+    /* a header cannot hold a NUL */
+    const char *name = str_c_text(key.v.str);
+    if (!name) {
+        st->err = "Header names cannot contain NUL";
+        st->err_value = var_ref(key);
+        return 1;
+    }
+
+    if (value.type == TYPE_STR) {
+        if (!str_c_text(value.v.str)) {
+            st->err = "Header values cannot contain NUL";
+            st->err_value = var_ref(key);
+            return 1;
+        }
+        return add_request_header(st, name, value.v.str.data());
+    }
 
     if (value.type == TYPE_LIST) {
         for (int i = 1; i <= value.v.list[0].v.num; i++) {
             if (value.v.list[i].type != TYPE_STR) {
                 st->err = "Header values must be strings";
-                st->err_value = str_dup_to_var(key.v.str.c_str());
+                st->err_value = var_ref(key);
                 return 1;
             }
-            if (add_request_header(st, key.v.str.c_str(), value.v.list[i].v.str.c_str()))
+            if (!str_c_text(value.v.list[i].v.str)) {
+                st->err = "Header values cannot contain NUL";
+                st->err_value = var_ref(key);
+                return 1;
+            }
+            if (add_request_header(st, name, value.v.list[i].v.str.data()))
                 return 1;
         }
         return 0;
     }
 
     st->err = "Header values must be strings or lists of strings";
-    st->err_value = str_dup_to_var(key.v.str.c_str());
+    st->err_value = var_ref(key);
     return 1;
 }
 
@@ -316,28 +335,31 @@ parse_one_option(Var key, Var value, void *data, int first)
         st->err = "Option names must be strings";
         return 1;
     }
-    const char *name = key.v.str.c_str();
+    /* no option name has a NUL in it */
+    const char *name = str_c_text(key.v.str);
+    if (!name)
+        name = "";
 
     if (!strcasecmp(name, "method")) {
         if (value.type != TYPE_STR) {
             st->err = "\"method\" must be a string";
             return 1;
         }
-        size_t len = strlen(value.v.str.c_str());
-        if (len == 0 || len >= sizeof(req->method)) {
+        size_t len = value.v.str.bytes();
+        if (len == 0 || len >= sizeof(req->method) || !str_c_text(value.v.str)) {
             st->err = "Unsupported request method";
-            st->err_value = str_dup_to_var(value.v.str.c_str());
+            st->err_value = var_ref(value);
             return 1;
         }
         for (size_t i = 0; i <= len; i++)
-            req->method[i] = toupper((unsigned char)value.v.str.c_str()[i]);
+            req->method[i] = toupper((unsigned char)value.v.str.data()[i]);
         bool ok = false;
         for (int i = 0; curl_allowed_methods[i]; i++)
             if (!strcmp(req->method, curl_allowed_methods[i]))
                 ok = true;
         if (!ok) {
             st->err = "Unsupported request method";
-            st->err_value = str_dup_to_var(value.v.str.c_str());
+            st->err_value = var_ref(value);
             return 1;
         }
         st->have_method = true;
@@ -347,7 +369,7 @@ parse_one_option(Var key, Var value, void *data, int first)
             return 1;
         }
         int len;
-        const char *bytes = binary_to_raw_bytes(value.v.str.c_str(), &len);
+        const char *bytes = binary_to_raw_bytes(value.v.str, &len);
         if (bytes == nullptr) {
             st->err = "\"body\" is an invalid binary string";
             return 1;
@@ -506,7 +528,7 @@ parse_response_headers(const char *raw, size_t len)
 static void curl_thread_callback(Var arglist, Var *ret, void *extra_data)
 {
     curl_request *req = (curl_request *)extra_data;
-    const char *url = arglist.v.list[1].v.str.c_str();
+    const char *url = arglist.v.list[1].v.str.data();	/* no NUL: see bf_curl */
     CURL *curl_handle;
     CURLcode res;
     CurlMemoryStruct chunk, header_chunk;
@@ -657,6 +679,12 @@ bf_curl(Var arglist, Byte next, void *vdata, Objid progr)
     else if (max_bytes > CURL_RESPONSE_BYTES_CEILING)
         max_bytes = CURL_RESPONSE_BYTES_CEILING;
 
+    /* a URL cannot hold a NUL */
+    if (!str_c_text(arglist.v.list[1].v.str)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
     curl_request *req = (curl_request *)calloc(1, sizeof(curl_request));
     if (req == nullptr) {
         free_var(arglist);
@@ -769,7 +797,7 @@ bf_url_encode(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     Var r;
-    const char *url = arglist.v.list[1].v.str.c_str();
+    const char *url = arglist.v.list[1].v.str.data();
 
     char *encoded = curl_easy_escape(curl_handle, url, arglist.v.list[1].v.str.bytes());
 
@@ -796,9 +824,10 @@ bf_url_decode(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     Var r;
-    const char *url = arglist.v.list[1].v.str.c_str();
+    const char *url = arglist.v.list[1].v.str.data();
+    int decoded_length;
 
-    char *decoded = curl_easy_unescape(curl_handle, url, arglist.v.list[1].v.str.bytes(), nullptr);
+    char *decoded = curl_easy_unescape(curl_handle, url, arglist.v.list[1].v.str.bytes(), &decoded_length);
 
     if (decoded == nullptr) {
         free_var(arglist);
@@ -806,7 +835,7 @@ bf_url_decode(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     r.type = TYPE_STR;
-    r.v.str = str_dup(decoded);
+    r.v.str = str_new(decoded, decoded_length);
 
     free_var(arglist);
     curl_free(decoded);

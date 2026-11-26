@@ -139,8 +139,12 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
     unsigned char options = 0;
     unsigned char flags = FIND_ALL;
 
-    subject = arglist.v.list[1].v.str.c_str();
-    pattern = arglist.v.list[2].v.str.c_str();
+    subject = arglist.v.list[1].v.str.data();
+    pattern = str_c_text(arglist.v.list[2].v.str);
+    if (!pattern) {
+        free_var(arglist);
+        return make_raise_pack(E_INVARG, "Pattern contains a NUL", var_ref(zero));
+    }
     options = (arglist.v.list[0].v.num >= 3 && is_true(arglist.v.list[3])) ? 0 : PCRE2_CASELESS;
 
     if (arglist.v.list[0].v.num >= 4 && !is_true(arglist.v.list[4]))
@@ -364,8 +368,13 @@ static Var result_indices(PCRE2_SIZE ovector[], int n)
 static package
 bf_pcre_replace(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    const char *linebuf = arglist.v.list[1].v.str.c_str();
-    const char *pattern = arglist.v.list[2].v.str.c_str();
+    const char *linebuf = arglist.v.list[1].v.str.data();
+    const char *pattern = str_c_text(arglist.v.list[2].v.str);
+
+    if (!pattern) {
+        free_var(arglist);
+        return make_raise_pack(E_INVARG, "Pattern contains a NUL", var_ref(zero));
+    }
 
     int err;
     pcrs_job *job = pcrs_compile_command(pattern, &err);

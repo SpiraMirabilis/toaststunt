@@ -277,7 +277,7 @@ SqliteDatabase::check_schema(bool *old_format)
 	       codec.c_str(), codec_name);
 	return false;
     }
-    if (meta_int("db_version", -1) != current_db_version) {
+    if (!accept_stored_db_version(meta_int("db_version", -1))) {
 	errlog("SQLITE: Unsupported db_version %lld (expected %d)\n",
 	       (long long) meta_int("db_version", -1), current_db_version);
 	return false;
@@ -323,7 +323,7 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
 	break;
     case _TYPE_STR:
 	v.type = TYPE_STR;
-	v.v.str = str_dup(s.col_blob(type_col + 1).c_str());
+	v.v.str = str_new(s.col_blob(type_col + 1));
 	break;
     case _TYPE_FLOAT:
 	v = Var::new_float(s.col_double(type_col + 1));
@@ -457,7 +457,7 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 	    std::string str((const char *) p, (size_t) u);
 	    p += u;
 	    v.type = TYPE_STR;
-	    v.v.str = str_dup(str.c_str());
+	    v.v.str = str_new(str);
 	}
 	break;
     case _TYPE_FLOAT:
@@ -596,7 +596,7 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	    errlog("SQLITE: No row for object %lld\n", (long long) rowid);
 	    return false;
 	}
-	o->name = str_intern(s.col_blob(0).c_str());
+	o->name = str_intern(s.col_blob(0));
 	o->flags = (int) s.col_int(1);
 	o->owner = (Objid) s.col_int(2);
 	o->location = Var::new_obj((Objid) s.col_int(3));
@@ -644,7 +644,7 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 			 | ((s.col_int(3) & OBJMASK) << DOBJSHIFT)
 			 | ((s.col_int(5) & OBJMASK) << IOBJSHIFT);
 
-	    v.name = str_intern(s.col_blob(0).c_str());
+	    v.name = str_intern(s.col_blob(0));
 	    v.owner = (Objid) s.col_int(1);
 	    v.perms = (short) perms;
 	    v.prep = (short) s.col_int(4);
@@ -691,14 +691,14 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	if (n)
 	    o->propdefs.l = (Propdef *) mymalloc(n * sizeof(Propdef), M_PROPDEF);
 	for (int i = 0; i < n; i++) {
-	    Str name = str_intern(names[i].c_str());
+	    Str name = str_intern(names[i]);
 
 	    o->propdefs.l[i] = priv_new_propdef(name);
 	    free_str(name);
-#define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) !str_casecmp(o->propdefs.l[i].name, #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
 		oklog("DB_WARNING: Property #%lld.%s has a reserved name\n",
-		      (long long) rowid, o->propdefs.l[i].name.c_str());
+		      (long long) rowid, o->propdefs.l[i].name.c_trunc());
 #undef CHECK_PROP_NAME
 	}
     }
@@ -1019,16 +1019,16 @@ SqliteDatabase::fault_value(Object *o, int slot)
 	Stmt s(conn, "SELECT type, value FROM propvals"
 		     " WHERE object = ? AND definer = ? AND name = ?");
 	Object *definer = layout[slot].first;
-	const char *name = definer->propdefs.l[layout[slot].second].name.c_str();
+	Str name = definer->propdefs.l[layout[slot].second].name;
 
 	s.bind_int(1, rowid);
 	s.bind_int(2, definer == o ? rowid : rowid_of(definer));
-	s.bind_blob(3, name, strlen(name));
+	s.bind_blob(3, name.data(), name.bytes());
 	if (s.step() == SQLITE_ROW)
 	    v = column_value(s, 0);
 	else
 	    errlog("SQLITE: Cannot read property \"%s\" of object %lld%s%s\n",
-		   name, (long long) rowid, conn.h ? ": " : "",
+		   name.c_trunc(), (long long) rowid, conn.h ? ": " : "",
 		   conn.h ? sqlite3_errmsg(conn.h) : "");
     }
     sqlite_io = was_io;

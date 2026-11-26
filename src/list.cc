@@ -384,7 +384,7 @@ stream_add_tostr(Stream * s, Var v)
             stream_printf(s, "#%" PRIdN, v.v.obj);
             break;
         case TYPE_STR:
-            stream_add_string(s, v.v.str.c_str());
+            stream_add_str(s, v.v.str);
             break;
         case TYPE_ERR:
             stream_add_string(s, unparse_error(v.v.err));
@@ -425,28 +425,85 @@ value2str(Var value)
         if (!s)
             s = new_stream(32);
         stream_add_tostr(s, value);
-        return str_dup(reset_stream(s));
+        return str_from_stream(s);
     }
 }
 
+struct unparse_map_data {
+    Stream *s;
+    int escape_controls;
+};
+
 static int
-print_map_to_stream(Var key, Var value, void *sptr, int first)
+print_map_to_stream(Var key, Var value, void *data, int first)
 {
-    Stream *s = (Stream *)sptr;
+    struct unparse_map_data *d = (struct unparse_map_data *) data;
 
     if (!first) {
-        stream_add_string(s, ", ");
+        stream_add_string(d->s, ", ");
     }
 
-    unparse_value(s, key);
-    stream_add_string(s, " -> ");
-    unparse_value(s, value);
+    unparse_value(d->s, key, d->escape_controls);
+    stream_add_string(d->s, " -> ");
+    unparse_value(d->s, value, d->escape_controls);
 
     return 0;
 }
 
+int unparse_new_escapes = 0;
+
+/* A string as a MOO literal.  A newline, carriage return or NUL is
+ * always written as an escape (and counted in `unparse_new_escapes',
+ * because servers before DBV_Unicode do not read those escapes).  The
+ * other control characters are written as they are unless
+ * `escape_controls' is set: verb code and the literals that value hashes
+ * are computed from keep the form they always had.
+ */
+static void
+unparse_string(Stream * s, StrView str, int escape_controls)
+{
+    stream_add_char(s, '"');
+    for (int i = 0; i < str.len; i++) {
+        unsigned char c = str.p[i];
+
+        switch (c) {
+            case '"':
+            case '\\':
+                stream_add_char(s, '\\');
+                stream_add_char(s, c);
+                break;
+            case '\n':
+                stream_add_string(s, "\\n");
+                unparse_new_escapes++;
+                break;
+            case '\r':
+                stream_add_string(s, "\\r");
+                unparse_new_escapes++;
+                break;
+            case '\0':
+                stream_add_string(s, "\\0");
+                unparse_new_escapes++;
+                break;
+            default:
+                if (!escape_controls || (c >= 0x20 && c != 0x7F))
+                    stream_add_char(s, c);
+                else if (c == '\t')
+                    stream_add_string(s, "\\t");
+                else if (c == 0x1B)
+                    stream_add_string(s, "\\e");
+                else {
+                    stream_add_string(s, "\\x");
+                    stream_add_char(s, "0123456789ABCDEF"[c >> 4]);
+                    stream_add_char(s, "0123456789ABCDEF"[c & 0xF]);
+                }
+                break;
+        }
+    }
+    stream_add_char(s, '"');
+}
+
 void
-unparse_value(Stream * s, Var v)
+unparse_value(Stream * s, Var v, int escape_controls)
 {
     switch (v.type) {
         case TYPE_INT:
@@ -466,23 +523,8 @@ unparse_value(Stream * s, Var v)
             stream_add_string(s, buffer);
             break;
         case TYPE_STR:
-        {
-            const char *str = v.v.str.c_str();
-
-            stream_add_char(s, '"');
-            while (*str) {
-                switch (*str) {
-                    case '"':
-                    case '\\':
-                        stream_add_char(s, '\\');
-                    /* fall thru */
-                    default:
-                        stream_add_char(s, *str++);
-                }
-            }
-            stream_add_char(s, '"');
-        }
-        break;
+            unparse_string(s, v.v.str, escape_controls);
+            break;
         case TYPE_LIST:
         {
             const char *sep = "";
@@ -493,15 +535,17 @@ unparse_value(Stream * s, Var v)
             for (i = 1; i <= len; i++) {
                 stream_add_string(s, sep);
                 sep = ", ";
-                unparse_value(s, v.v.list[i]);
+                unparse_value(s, v.v.list[i], escape_controls);
             }
             stream_add_char(s, '}');
         }
         break;
         case TYPE_MAP:
         {
+            struct unparse_map_data d = { s, escape_controls };
+
             stream_add_char(s, '[');
-            mapforeach(v, print_map_to_stream, (void *)s);
+            mapforeach(v, print_map_to_stream, (void *) &d);
             stream_add_char(s, ']');
         }
         break;
@@ -801,26 +845,39 @@ bf_explode(Var arglist, Byte next, void *vdata, Objid progr)
 {
     const int nargs = arglist.v.list[0].v.num;
     const bool adjacent_delim = (nargs > 2 && is_true(arglist.v.list[3]));
-    char delim[2];
-    delim[0] = (nargs > 1 && arglist.v.list[2].v.str.bytes() > 0) ? arglist.v.list[2].v.str.data()[0] : ' ';
-    delim[1] = '\0';
-    char *found, *return_string, *freeme;
-    Var ret = new_list(0);
+    const char delim = (nargs > 1 && arglist.v.list[2].v.str.bytes() > 0) ? arglist.v.list[2].v.str.data()[0] : ' ';
+    const char *p = arglist.v.list[1].v.str.data();
+    const char *end = p + arglist.v.list[1].v.str.bytes();
+    Var ret = new_list(0), piece;
 
-    freeme = return_string = strdup(arglist.v.list[1].v.str.c_str());
-    free_var(arglist);
-
+    piece.type = TYPE_STR;
     if (adjacent_delim) {
-        while ((found = strsep(&return_string, delim)) != nullptr)
-            ret = listappend(ret, str_dup_to_var(found));
+        /* every delimiter ends a piece, so empty pieces are kept */
+        while (true) {
+            const char *q = (const char *) memchr(p, delim, end - p);
+
+            piece.v.str = str_new(p, (q ? q : end) - p);
+            ret = listappend(ret, piece);
+            if (!q)
+                break;
+            p = q + 1;
+        }
     } else {
-        found = strtok(return_string, delim);
-        while (found != nullptr) {
-            ret = listappend(ret, str_dup_to_var(found));
-            found = strtok(nullptr, delim);
+        /* runs of delimiters separate the pieces, which are never empty */
+        while (p < end) {
+            while (p < end && *p == delim)
+                p++;
+            if (p == end)
+                break;
+            const char *q = p;
+            while (q < end && *q != delim)
+                q++;
+            piece.v.str = str_new(p, q - p);
+            ret = listappend(ret, piece);
+            p = q;
         }
     }
-    free(freeme);
+    free_var(arglist);
     return make_var_pack(ret);
 }
 
@@ -996,7 +1053,7 @@ void sort_callback(Var arglist, Var *ret, void *extra_data)
                 case TYPE_ERR:
                     return ((int) lhs.v.err) < ((int) rhs.v.err);
                 case TYPE_STR:
-                    return (m_Natural ? strnatcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str()) : strcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str())) < 0;
+                    return (m_Natural ? strnatcasecmp(lhs.v.str.c_trunc(), rhs.v.str.c_trunc()) : str_casecmp(lhs.v.str, rhs.v.str)) < 0;
                 default:
                     errlog("Unknown type in sort compare: %d\n", rhs.type);
                     return 0;
@@ -1061,10 +1118,10 @@ bf_strsub(Var arglist, Byte next, void *vdata, Objid progr)
     TRY_STREAM;
     try {
         Var r;
-        stream_add_strsub(s, arglist.v.list[1].v.str.c_str(), arglist.v.list[2].v.str.c_str(),
-                          arglist.v.list[3].v.str.c_str(), case_matters);
+        stream_add_strsub(s, arglist.v.list[1].v.str, arglist.v.list[2].v.str,
+                          arglist.v.list[3].v.str, case_matters);
         r.type = TYPE_STR;
-        r.v.str = str_dup(stream_contents(s));
+        r.v.str = str_from_stream(s);
         p = make_var_pack(r);
     }
     catch (stream_too_big& exception) {
@@ -1088,7 +1145,7 @@ bf_strcmp(Var arglist, Byte next, void *vdata, Objid progr)
     Var r;
 
     r.type = TYPE_INT;
-    r.v.num = signum(strcmp(arglist.v.list[1].v.str.c_str(), arglist.v.list[2].v.str.c_str()));
+    r.v.num = signum(str_cmp(arglist.v.list[1].v.str, arglist.v.list[2].v.str));
     free_var(arglist);
     return make_var_pack(r);
 }
@@ -1102,10 +1159,10 @@ bf_strtr(Var arglist, Byte next, void *vdata, Objid progr)
     if (arglist.v.list[0].v.num > 3)
         case_matters = is_true(arglist.v.list[4]);
     r.type = TYPE_STR;
-    r.v.str = str_dup(strtr(arglist.v.list[1].v.str.c_str(), arglist.v.list[1].v.str.bytes(),
-                            arglist.v.list[2].v.str.c_str(), arglist.v.list[2].v.str.bytes(),
-                            arglist.v.list[3].v.str.c_str(), arglist.v.list[3].v.str.bytes(),
-                            case_matters));
+    r.v.str = str_from_stream(strtr(arglist.v.list[1].v.str,
+                                    arglist.v.list[2].v.str,
+                                    arglist.v.list[3].v.str,
+                                    case_matters));
     free_var(arglist);
     return make_var_pack(r);
 }
@@ -1126,9 +1183,12 @@ bf_index(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_INVARG);
     }
     r.type = TYPE_INT;
-    r.v.num = strindex(arglist.v.list[1].v.str.data() + offset, arglist.v.list[1].v.str.bytes() - offset,
-                       arglist.v.list[2].v.str.c_str(), arglist.v.list[2].v.str.bytes(),
-                       case_matters);
+    if (offset > arglist.v.list[1].v.str.bytes())
+        r.v.num = 0;
+    else
+        r.v.num = strindex(StrView(arglist.v.list[1].v.str.data() + offset,
+                                   arglist.v.list[1].v.str.bytes() - offset),
+                           arglist.v.list[2].v.str, case_matters);
 
     free_var(arglist);
     return make_var_pack(r);
@@ -1151,9 +1211,12 @@ bf_rindex(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_INVARG);
     }
     r.type = TYPE_INT;
-    r.v.num = strrindex(arglist.v.list[1].v.str.c_str(), arglist.v.list[1].v.str.bytes() + offset,
-                        arglist.v.list[2].v.str.c_str(), arglist.v.list[2].v.str.bytes(),
-                        case_matters);
+    if (-offset > arglist.v.list[1].v.str.bytes())
+        r.v.num = 0;
+    else
+        r.v.num = strrindex(StrView(arglist.v.list[1].v.str.data(),
+                                    arglist.v.list[1].v.str.bytes() + offset),
+                            arglist.v.list[2].v.str, case_matters);
 
     free_var(arglist);
     return make_var_pack(r);
@@ -1174,7 +1237,7 @@ bf_tostr(Var arglist, Byte next, void *vdata, Objid progr)
             stream_add_tostr(s, arglist.v.list[i]);
         }
         r.type = TYPE_STR;
-        r.v.str = str_dup(stream_contents(s));
+        r.v.str = str_from_stream(s);
         p = make_var_pack(r);
     }
     catch (stream_too_big& exception) {
@@ -1196,9 +1259,9 @@ bf_toliteral(Var arglist, Byte next, void *vdata, Objid progr)
     try {
         Var r;
 
-        unparse_value(s, arglist.v.list[1]);
+        unparse_value(s, arglist.v.list[1], 1);
         r.type = TYPE_STR;
-        r.v.str = str_dup(stream_contents(s));
+        r.v.str = str_from_stream(s);
         p = make_var_pack(r);
     }
     catch (stream_too_big& exception) {
@@ -1211,7 +1274,7 @@ bf_toliteral(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 struct pat_cache_entry {
-    char *string;
+    Str string;			/* null if the entry is unused */
     int case_matters;
     Pattern pattern;
     struct pat_cache_entry *next;
@@ -1226,7 +1289,7 @@ setup_pattern_cache()
     int i;
 
     for (i = 0; i < PATTERN_CACHE_SIZE; i++) {
-        pat_cache_entries[i].string = nullptr;
+        pat_cache_entries[i].string = Str::null();
         pat_cache_entries[i].pattern.ptr = nullptr;
     }
 
@@ -1238,7 +1301,7 @@ setup_pattern_cache()
 }
 
 static Pattern
-get_pattern(const char *string, int case_matters)
+get_pattern(Str string, int case_matters)
 {
     struct pat_cache_entry *entry, **entry_ptr;
 
@@ -1246,7 +1309,7 @@ get_pattern(const char *string, int case_matters)
     entry_ptr = &pat_cache;
 
     while (1) {
-        if (entry->string && !strcmp(string, entry->string)
+        if (!entry->string.is_null() && str_eq(string, entry->string)
                 && case_matters == entry->case_matters) {
             /* A cache hit; move this entry to the front of the cache. */
             break;
@@ -1255,16 +1318,16 @@ get_pattern(const char *string, int case_matters)
              * one for this pattern, moving it to the front of the cache iff
              * the compilation succeeds.
              */
-            if (entry->string) {
-                free(entry->string);
+            if (!entry->string.is_null()) {
+                free_str(entry->string);
                 free_pattern(entry->pattern);
             }
             entry->pattern = new_pattern(string, case_matters);
             entry->case_matters = case_matters;
             if (!entry->pattern.ptr)
-                entry->string = nullptr;
+                entry->string = Str::null();
             else
-                entry->string = strdup(string);
+                entry->string = str_ref(string);
             break;
         } else {
             /* not done searching the cache... */
@@ -1282,14 +1345,14 @@ get_pattern(const char *string, int case_matters)
 Var
 do_match(Var arglist, int reverse)
 {
-    const char *subject, *pattern;
+    Str subject, pattern;
     int i;
     Pattern pat;
     Var ans;
     Match_Indices regs[10];
 
-    subject = arglist.v.list[1].v.str.c_str();
-    pattern = arglist.v.list[2].v.str.c_str();
+    subject = arglist.v.list[1].v.str;
+    pattern = arglist.v.list[2].v.str;
     pat = get_pattern(pattern, (arglist.v.list[0].v.num == 3
                                 && is_true(arglist.v.list[3])));
 
@@ -1369,7 +1432,6 @@ invalid_pair(int num1, int num2, int max)
 int
 check_subs_list(Var subs)
 {
-    const char *subj;
     int subj_length, loop;
 
     if (subs.type != TYPE_LIST || subs.v.list[0].v.num != 4
@@ -1379,7 +1441,6 @@ check_subs_list(Var subs)
             || subs.v.list[3].v.list[0].v.num != 9
             || subs.v.list[4].type != TYPE_STR)
         return 1;
-    subj = subs.v.list[4].v.str.c_str();
     subj_length = subs.v.list[4].v.str.bytes();
     if (invalid_pair(subs.v.list[1].v.num, subs.v.list[2].v.num,
                      subj_length))
@@ -1403,29 +1464,32 @@ static package
 bf_substitute(Var arglist, Byte next, void *vdata, Objid progr)
 {
     int template_length;
-    const char *_template, *subject;
+    const char *_template, *template_end, *subject;
     Var subs, ans;
     package p;
     Stream *s;
     char c = '\0';
 
-    _template = arglist.v.list[1].v.str.c_str();
+    _template = arglist.v.list[1].v.str.data();
     template_length = arglist.v.list[1].v.str.bytes();
+    template_end = _template + template_length;
     subs = arglist.v.list[2];
 
     if (check_subs_list(subs)) {
         free_var(arglist);
         return make_error_pack(E_INVARG);
     }
-    subject = subs.v.list[4].v.str.c_str();
+    subject = subs.v.list[4].v.str.data();
 
     s = new_stream(template_length);
     TRY_STREAM;
     try {
-        while ((c = *(_template++)) != '\0') {
+        while (_template < template_end) {
+            c = *(_template++);
             if (c != '%')
                 stream_add_char(s, c);
-            else if ((c = *(_template++)) == '%')
+            else if ((c = (_template < template_end
+                           ? *(_template++) : '\0')) == '%')
                 stream_add_char(s, '%');
             else {
                 int start = 0, end = 0;
@@ -1445,7 +1509,7 @@ bf_substitute(Var arglist, Byte next, void *vdata, Objid progr)
             }
         }
         ans.type = TYPE_STR;
-        ans.v.str = str_dup(stream_contents(s));
+        ans.v.str = str_from_stream(s);
         p = make_var_pack(ans);
 oops: ;
     }
@@ -1473,7 +1537,7 @@ static package
 bf_decode_binary(Var arglist, Byte next, void *vdata, Objid progr)
 {
     int length;
-    const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &length);
+    const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &length);
     int nargs = arglist.v.list[0].v.num;
     int fully = (nargs >= 2 && is_true(arglist.v.list[2]));
     Var r;
@@ -1516,7 +1580,7 @@ bf_decode_binary(Var arglist, Byte next, void *vdata, Objid progr)
             } else {
                 if (in_string) {
                     r.v.list[count].type = TYPE_STR;
-                    r.v.list[count].v.str = str_dup(reset_stream(s));
+                    r.v.list[count].v.str = str_from_stream(s);
                     count++;
                 }
                 r.v.list[count].type = TYPE_INT;
@@ -1528,7 +1592,7 @@ bf_decode_binary(Var arglist, Byte next, void *vdata, Objid progr)
 
         if (in_string) {
             r.v.list[count].type = TYPE_STR;
-            r.v.list[count].v.str = str_dup(reset_stream(s));
+            r.v.list[count].v.str = str_from_stream(s);
         }
         free_stream(s);
     }
@@ -1553,7 +1617,7 @@ encode_binary(Stream * s, Var v, int minimum, int maximum)
             stream_add_char(s, (char) v.v.num);
             break;
         case TYPE_STR:
-            stream_add_string(s, v.v.str.c_str());
+            stream_add_str(s, v.v.str);
             break;
         case TYPE_LIST:
             for (i = 1; i <= v.v.list[0].v.num; i++)
@@ -1581,7 +1645,7 @@ bf_encode_binary(Var arglist, Byte next, void *vdata, Objid progr)
             stream_add_raw_bytes_to_binary(
                 s2, stream_contents(s), stream_length(s));
             r.type = TYPE_STR;
-            r.v.str = str_dup(stream_contents(s2));
+            r.v.str = str_from_stream(s2);
             p = make_var_pack(r);
         }
         else
@@ -1609,7 +1673,7 @@ bf_chr(Var arglist, Byte next, void *vdata, Objid progr)
         int encoded = (!db->is_wizard(progr) ? encode_binary(s, arglist, 32, 254) : encode_binary(s, arglist, 0, 255));
         if (encoded) {
             r.type = TYPE_STR;
-            r.v.str = str_dup(stream_contents(s));
+            r.v.str = str_from_stream(s);
             p = make_var_pack(r);
         }
         else
@@ -1624,13 +1688,25 @@ bf_chr(Var arglist, Byte next, void *vdata, Objid progr)
     return p;
 }
 
+/* The whole contents of a stream, which is left empty; the bytes stay
+ * where they are until something is added to it again.
+ */
+static StrView
+take_stream(Stream *s)
+{
+    StrView v(stream_contents(s), stream_length(s));
+
+    reset_stream(s);
+    return v;
+}
+
 static package
 bf_parse_ansi(Var arglist, Byte next, void *vdata, Objid progr)
 {
 #define ANSI_TAG_TO_CODE(tag, code, case_matters)           \
     {                                   \
-        stream_add_strsub(str, reset_stream(tmp), tag, code, case_matters); \
-        stream_add_string(tmp, reset_stream(str));              \
+        stream_add_strsub(str, take_stream(tmp), tag, code, case_matters); \
+        stream_add_str(tmp, take_stream(str));              \
     }
 
     Var r;
@@ -1640,7 +1716,7 @@ bf_parse_ansi(Var arglist, Byte next, void *vdata, Objid progr)
     Stream *tmp = new_stream(50);
     const char *random_codes[] = {"\e[31m", "\e[32m", "\e[33m", "\e[34m", "\e[35m", "\e[35m", "\e[36m"};
 
-    stream_add_string(tmp, arglist.v.list[1].v.str.c_str());
+    stream_add_str(tmp, arglist.v.list[1].v.str);
     free_var(arglist);
 
     ANSI_TAG_TO_CODE("[red]",        "\e[31m",   0);
@@ -1674,20 +1750,21 @@ bf_parse_ansi(Var arglist, Byte next, void *vdata, Objid progr)
     ANSI_TAG_TO_CODE("[b:cyan]",    "\e[46m",   0);
     ANSI_TAG_TO_CODE("[b:white]",   "\e[47m",   0);
 
-    char *t = reset_stream(tmp);
-    while (*t) {
-        if (!strncasecmp(t, "[random]", 8)) {
+    StrView rest = take_stream(tmp);
+    const char *t = rest.p, *t_end = rest.p + rest.len;
+    while (t < t_end) {
+        if (str_has_prefix(StrView(t, t_end - t), "[random]", 0)) {
             stream_add_string(str, random_codes[RANDOM() % 6]);
             t += 8;
         } else
             stream_add_char(str, *t++);
     }
 
-    stream_add_strsub(tmp, reset_stream(str), "[null]", "", 0);
+    stream_add_strsub(tmp, take_stream(str), "[null]", "", 0);
 
     ANSI_TAG_TO_CODE("[null]", "", 0);
 
-    r.v.str = str_dup(reset_stream(tmp));
+    r.v.str = str_from_stream(tmp);
 
     free_stream(tmp);
     free_stream(str);
@@ -1702,13 +1779,13 @@ bf_remove_ansi(Var arglist, Byte next, void *vdata, Objid progr)
 
 #define MARK_FOR_REMOVAL(tag)                   \
     {                               \
-        stream_add_strsub(tmp, reset_stream(tmp), tag, "", 0);  \
+        stream_add_strsub(tmp, take_stream(tmp), tag, "", 0);  \
     }
     Var r;
     Stream *tmp;
 
     tmp = new_stream(50);
-    stream_add_string(tmp, arglist.v.list[1].v.str.c_str());
+    stream_add_str(tmp, arglist.v.list[1].v.str);
     free_var(arglist);
 
     MARK_FOR_REMOVAL("[red]");
@@ -1745,7 +1822,7 @@ bf_remove_ansi(Var arglist, Byte next, void *vdata, Objid progr)
     MARK_FOR_REMOVAL("[null]");
 
     r.type = TYPE_STR;
-    r.v.str = str_dup(reset_stream(tmp));
+    r.v.str = str_from_stream(tmp);
 
     free_stream(tmp);
     return make_var_pack(r);

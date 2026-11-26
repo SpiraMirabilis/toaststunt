@@ -195,7 +195,7 @@ finish_insn(Stream * s, Stream * insn)
 static const char *
 var_name(unsigned i, Str *names, unsigned num_names)
 {
-    return i < num_names ? names[i].c_str() : "*** Unknown variable ***";
+    return i < num_names ? names[i].c_trunc() : "*** Unknown variable ***";
 }
 
 static void
@@ -385,7 +385,7 @@ disassemble(Program * prog, Printer p, void *data)
                                 break;
                             case TYPE_STR:
                                 stream_add_string(insn, " \"");
-                                for (ptr = v.v.str.c_str(); *ptr; ptr++) {
+                                for (ptr = v.v.str.data(); ptr < v.v.str.data() + v.v.str.bytes(); ptr++) {
                                     if (*ptr == '"' || *ptr == '\\')
                                         stream_add_char(insn, '\\');
                                     stream_add_char(insn, *ptr);

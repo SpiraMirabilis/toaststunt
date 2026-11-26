@@ -1560,7 +1560,7 @@ FlatFileDatabase::anon_debug(Var options, Var arguments)
     Var ret = new_list(options.v.list[0].v.num);
 
     for (int x = 1; x <= options.v.list[0].v.num; x++) {
-        const char *option = options.v.list[x].v.str.c_str();
+        const char *option = options.v.list[x].v.str.c_trunc();
         if (strcmp(option, "total_parents") == 0) {
             ret.v.list[x] = Var::new_int(anonymous_objects.size());
         } else if (strcmp(option, "parents") == 0) {

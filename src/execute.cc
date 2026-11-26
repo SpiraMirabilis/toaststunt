@@ -163,10 +163,10 @@ print_error_backtrace(const char *msg, void (*output) (const char *))
 
         if (TYPE_OBJ == activ_stack[t].vloc.type)
             stream_printf(str, "#%" PRIdN ":%s", activ_stack[t].vloc.v.obj,
-                          activ_stack[t].verbname.c_str());
+                          activ_stack[t].verbname.c_trunc());
         else
             stream_printf(str, "*anonymous*:%s",
-                          activ_stack[t].verbname.c_str());
+                          activ_stack[t].verbname.c_trunc());
 
         if (equality(activ_stack[t].vloc, activ_stack[t]._this, 0)) {
             stream_add_string(str, " (this == ");
@@ -546,7 +546,7 @@ raise_error(package p, enum outcome *outcome)
     } else {            /* uncaught exception */
         why = FIN_UNCAUGHT;
         value = new_list(5);
-        value.v.list[5] = error_backtrace_list(p.u.raise.msg.c_str());
+        value.v.list[5] = error_backtrace_list(p.u.raise.msg.c_trunc());
         handler_activ = 0;  /* get entire stack in list */
     }
     value.v.list[1] = p.u.raise.code;
@@ -698,7 +698,7 @@ call_verb2(Objid recv, Str vname, Var _this, Var args, int do_pass, bool should_
 	    int i, c;
 	    FOR_EACH(parent, parents, i, c) {
 		where = parent.v.obj;
-		h = db->find_callable_verb(Var::new_obj(where), vname.c_str());
+		h = db->find_callable_verb(Var::new_obj(where), vname);
 		if (h.has_value())
 		    break;
 	    }
@@ -712,7 +712,7 @@ call_verb2(Objid recv, Str vname, Var _this, Var args, int do_pass, bool should_
 	    free_var(parents);
 	    if (!db->valid(where))
 		return E_INVIND;
-	    h = db->find_callable_verb(Var::new_obj(where), vname.c_str());
+	    h = db->find_callable_verb(Var::new_obj(where), vname);
 	}
 	else {
 	    free_var(parents);
@@ -721,9 +721,9 @@ call_verb2(Objid recv, Str vname, Var _this, Var args, int do_pass, bool should_
     }
     else {
         if (TYPE_ANON == _this.type && db->is_valid(_this))
-            h = db->find_callable_verb(_this, vname.c_str());
+            h = db->find_callable_verb(_this, vname);
         else if (db->valid(recv))
-            h = db->find_callable_verb(Var::new_obj(recv), vname.c_str());
+            h = db->find_callable_verb(Var::new_obj(recv), vname);
         else
             return E_INVIND;
     }
@@ -872,7 +872,7 @@ run(char raise, enum error resumption_error, Var * result)
     do {                                                                        \
         if (RUN_ACTIV.debug) {                                                  \
             STORE_STATE_VARIABLES();                                            \
-            if (raise_error(make_raise_pack(the_err, the_msg.c_str(), the_value), 0)) { \
+            if (raise_error(make_raise_pack(the_err, the_msg.c_trunc(), the_value), 0)) { \
                 /* No try-except */                                             \
                 free_str(the_msg);                                              \
                 return OUTCOME_ABORTED;                                         \
@@ -929,7 +929,7 @@ run(char raise, enum error resumption_error, Var * result)
             error_stream = new_stream(20);                                                       \
         }                                                                                        \
         if (the_object.v.obj == NOTHING) {                                                       \
-            stream_printf(error_stream, "%s: %s", unparse_error(the_err), the_missing.v.str.c_str());    \
+            stream_printf(error_stream, "%s: %s", unparse_error(the_err), the_missing.v.str.c_trunc());    \
         } else {                                                                                 \
             char separator;                                                                      \
             if (the_err == E_PROPNF)                                                             \
@@ -940,10 +940,10 @@ run(char raise, enum error resumption_error, Var * result)
                 separator = ' ';                                                                 \
             stream_printf(error_stream, "%s: ", unparse_error(the_err));                         \
             unparse_value(error_stream, the_object);                                             \
-            stream_printf(error_stream, "%c%s%s", separator, the_missing.v.str.c_str(),                \
+            stream_printf(error_stream, "%c%s%s", separator, the_missing.v.str.c_trunc(),                \
                           the_err == E_VERBNF ? "()" : "");                                      \
         }                                                                                        \
-        Str error_message = str_dup(reset_stream(error_stream));                                 \
+        Str error_message = str_from_stream(error_stream);                                 \
         Var value = new_list(2);                                                                 \
         value.v.list[1] = the_object;                                                            \
         value.v.list[2] = the_missing;                                                           \
@@ -1358,7 +1358,7 @@ do_test:
                             comparison = ((int) lhs.v.err) - ((int) rhs.v.err);
                             break;
                         case TYPE_STR:
-                            comparison = strcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str());
+                            comparison = str_casecmp(lhs.v.str, rhs.v.str);
                             break;
                         default:
                             errlog("RUN: Impossible type in comparison: %d\n",
@@ -1400,7 +1400,7 @@ finish_comparison:
                 lhs = POP();    /* lhs, any type */
                 if (lhs.type == TYPE_STR && rhs.type == TYPE_STR) {
                     ans.type = TYPE_INT;
-                    ans.v.num = strindex(rhs.v.str.c_str(), rhs.v.str.bytes(), lhs.v.str.c_str(), lhs.v.str.bytes(), 0);
+                    ans.v.num = strindex(rhs.v.str, lhs.v.str, 0);
                     PUSH(ans);
                     free_var(lhs);
                     free_var(rhs);
@@ -1898,7 +1898,7 @@ finish_comparison:
                 if (obj.type == TYPE_WAIF && propname.type == TYPE_STR) {
                     enum error err;
 
-                    err = waif_get_prop(obj.v.waif, propname.v.str.c_str(), &prop, RUN_ACTIV.progr);
+                    err = waif_get_prop(obj.v.waif, propname.v.str, &prop, RUN_ACTIV.progr);
                     if (err == E_PROPNF) {
                         /* Takes over our references to propname and obj. */
                         PUSH_X_NOT_FOUND(E_PROPNF, propname, obj);
@@ -1924,7 +1924,7 @@ finish_comparison:
                     std::optional<PropRef> h;
                     int built_in;
 
-                    h = db->find_property(obj, propname.v.str.c_str(), &prop);
+                    h = db->find_property(obj, propname.v.str, &prop);
                     built_in = h ? h->built_in : BP_NONE;
 
                     if (!h.has_value()) {
@@ -1954,7 +1954,7 @@ finish_comparison:
                 if (obj.type == TYPE_WAIF && propname.type == TYPE_STR) {
                     enum error err;
 
-                    err = waif_get_prop(obj.v.waif, propname.v.str.c_str(), &prop, RUN_ACTIV.progr);
+                    err = waif_get_prop(obj.v.waif, propname.v.str, &prop, RUN_ACTIV.progr);
                     if (err == E_NONE)
                         PUSH(prop);
                     else if (err == E_PROPNF) {
@@ -1973,7 +1973,7 @@ finish_comparison:
                     std::optional<PropRef> h;
                     int built_in;
 
-                    h = db->find_property(obj, propname.v.str.c_str(), &prop);
+                    h = db->find_property(obj, propname.v.str, &prop);
                     built_in = h ? h->built_in : BP_NONE;
                     if (!h.has_value()) {
                         var_ref(propname);
@@ -2000,7 +2000,7 @@ finish_comparison:
                 if (obj.type == TYPE_WAIF && propname.type == TYPE_STR) {
                     enum error err;
 
-                    err = waif_put_prop(obj.v.waif, propname.v.str.c_str(), rhs, RUN_ACTIV.progr);
+                    err = waif_put_prop(obj.v.waif, propname.v.str, rhs, RUN_ACTIV.progr);
                     if (err == E_NONE) {
                         free_var(obj);
                         free_var(propname);
@@ -2033,7 +2033,7 @@ finish_comparison:
                     enum error err = E_NONE;
                     Objid progr = RUN_ACTIV.progr;
 
-                    h = db->find_property(obj, propname.v.str.c_str(), nullptr);
+                    h = db->find_property(obj, propname.v.str, nullptr);
                     built_in = h ? h->built_in : BP_NONE;
                     if (!h.has_value())
                         err = E_PROPNF;
@@ -3166,7 +3166,7 @@ run_interpreter(char raise, enum error e,
     double lag_threshold = server_float_option("task_lag_threshold", DEFAULT_LAG_THRESHOLD);
     if (total_cputime.v.fnum >= lag_threshold && lag_threshold >= 0.1)
     {
-        errlog("LAG: %f seconds caused by #%" PRIdN ":%s\n", total_cputime.v.fnum, object, verb.c_str());
+        errlog("LAG: %f seconds caused by #%" PRIdN ":%s\n", total_cputime.v.fnum, object, verb.c_trunc());
         std::optional<VerbRef> handle = db->find_callable_verb(Var::new_obj(SYSTEM_OBJECT), "handle_lagging_task");
         if (handle.has_value())
         {
@@ -3226,7 +3226,7 @@ run_interpreter(char raise, enum error e,
         i = args.v.list[0].v.num;
         traceback = args.v.list[i]; /* traceback is always the last argument */
         for (i = 1; i <= traceback.v.list[0].v.num; i++)
-            notify(activ_stack[0].player, traceback.v.list[i].v.str.c_str());
+            notify(activ_stack[0].player, traceback.v.list[i].v.str);
     }
 
     free_var(args);
@@ -3329,7 +3329,7 @@ do_server_verb_task(Var _this, const char *verb, Var args, const VerbRef& h,
     enum outcome ret;
 
     ret = do_server_program_task(_this, verb, args, h.definer,
-				 names.c_str(), program,
+				 names, program,
 				 db->verb_owner(h), db->verb_flags(h) & VF_DEBUG,
 				 player, argstr, result, do_db_tracebacks);
     free_str(names);
@@ -3339,9 +3339,9 @@ do_server_verb_task(Var _this, const char *verb, Var args, const VerbRef& h,
 }
 
 enum outcome
-do_server_program_task(Var _this, const char *verb, Var args, Var vloc,
-                       const char *verbname, Program * program, Objid progr,
-                       int debug, Objid player, const char *argstr,
+do_server_program_task(Var _this, StrView verb, Var args, Var vloc,
+                       StrView verbname, Program * program, Objid progr,
+                       int debug, Objid player, StrView argstr,
                        Var * result, int do_db_tracebacks)
 {
     Var *env;
@@ -3368,8 +3368,8 @@ do_server_program_task(Var _this, const char *verb, Var args, Var vloc,
     RUN_ACTIV.progr = progr;
     RUN_ACTIV.recv = receiver;
     RUN_ACTIV.vloc = var_ref(vloc);
-    RUN_ACTIV.verb = str_dup(verb);
-    RUN_ACTIV.verbname = str_dup(verbname);
+    RUN_ACTIV.verb = str_new(verb);
+    RUN_ACTIV.verbname = str_new(verbname);
     RUN_ACTIV.debug = debug || program == unloadable_program();
     RUN_ACTIV.threaded = DEFAULT_THREAD_MODE;
     fill_in_rt_consts(env, program->version);
@@ -3380,7 +3380,7 @@ do_server_program_task(Var _this, const char *verb, Var args, Var vloc,
     set_rt_env_obj(env, SLOT_IOBJ, NOTHING);
     set_rt_env_str(env, SLOT_DOBJSTR, str_dup(""));
     set_rt_env_str(env, SLOT_IOBJSTR, str_dup(""));
-    set_rt_env_str(env, SLOT_ARGSTR, str_dup(argstr));
+    set_rt_env_str(env, SLOT_ARGSTR, str_new(argstr));
     set_rt_env_str(env, SLOT_PREPSTR, str_dup(""));
     set_rt_env_str(env, SLOT_VERB, str_ref(RUN_ACTIV.verb));
     set_rt_env_var(env, SLOT_ARGS, args);
@@ -3497,7 +3497,7 @@ bf_call_function(Var arglist, Byte next, void *vdata, Objid progr)
     struct cf_state *s;
 
     if (next == 1) {        /* first call */
-        const char *fname = arglist.v.list[1].v.str.c_str();
+        StrView fname = arglist.v.list[1].v.str;
 
         fnum = number_func_by_name(fname);
         if (fnum == FUNC_NOT_FOUND) {
@@ -3538,7 +3538,7 @@ static void *
 bf_call_function_read(DbReader& r)
 {
     struct cf_state *s = (struct cf_state *)alloc_data(sizeof(struct cf_state));
-    const char *line = r.read_string();
+    const char *line = r.read_string().p;
     const char *hdr = "bf_call_function data: fname = ";
     int hlen = strlen(hdr);
 
@@ -3679,9 +3679,9 @@ bf_read_http(Var arglist, Byte next, void *vdata, Objid progr)
     static Objid connection;
     int request;
 
-    if (!strcasecmp(arglist.v.list[1].v.str.c_str(), "request"))
+    if (!str_casecmp(arglist.v.list[1].v.str, "request"))
         request = 1;
-    else if (!strcasecmp(arglist.v.list[1].v.str.c_str(), "response"))
+    else if (!str_casecmp(arglist.v.list[1].v.str, "response"))
         request = 0;
     else {
         free_var(arglist);
@@ -3743,7 +3743,7 @@ bf_pass(Var arglist, Byte next, void *vdata, Objid progr)
     free_var(arglist);
 
     if (e == E_VERBNF)
-        return make_x_not_found_pack(e, RUN_ACTIV.verb.c_str(), RUN_ACTIV.recv);
+        return make_x_not_found_pack(e, RUN_ACTIV.verb, RUN_ACTIV.recv);
     else
         return make_error_pack(e);
 }
@@ -3890,8 +3890,8 @@ write_activ_as_pi(DbWriter& w, activation a)
     w.write_string("More");
     w.write_string("Parse");
     w.write_string("Infos");
-    w.write_string(a.verb.c_str());
-    w.write_string(a.verbname.c_str());
+    w.write_string(a.verb);
+    w.write_string(a.verbname);
 }
 
 int
@@ -3958,7 +3958,7 @@ write_rt_env(DbWriter& w, Str *var_names, Var * rt_env, unsigned size)
 
     w.printf("%d variables\n", size);
     for (i = 0; i < size; i++) {
-        w.write_string(var_names[i].c_str());
+        w.write_string(var_names[i]);
         w.write_var(rt_env[i]);
     }
 }
@@ -4002,7 +4002,7 @@ reorder_rt_env(Var * old_rt_env, Str *old_names,
         int slot;
 
         for (slot = 0; slot < old_size; slot++) {
-            if (strcasecmp(old_names[slot].c_str(), prog->var_names[i].c_str()) == 0)
+            if (str_casecmp(old_names[slot], prog->var_names[i]) == 0)
                 break;
         }
 
@@ -4139,7 +4139,7 @@ read_activ(DbReader& r, activation * a, int which_vector)
         return 0;
     }
     if (a->bi_func_pc != 0) {
-        func_name = r.read_string();
+        func_name = r.read_string().p;
         if ((i = number_func_by_name(func_name)) == FUNC_NOT_FOUND) {
             errlog("READ_ACTIV: Unknown built-in function `%s'\n", func_name);
             return 0;
@@ -4195,7 +4195,7 @@ type_mismatch_string(int n_args, ...)
     stream_delete_char(error_msg); // delete the comma
     stream_printf(error_msg, "; got %s)", parse_type(mismatch));
 
-    return str_dup(reset_stream(error_msg));
+    return str_from_stream(error_msg);
 }
 
 static Var

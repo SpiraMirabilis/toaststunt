@@ -532,7 +532,7 @@ object_name(Objid oid)
     if (db->valid(oid)) {
         Str name = db->object_name(oid);
 
-        stream_printf(s, "%s (#%" PRIdN ")", name.c_str(), oid);
+        stream_printf(s, "%s (#%" PRIdN ")", name.c_trunc(), oid);
         free_str(name);
     } else
         stream_printf(s, "#%" PRIdN "", oid);
@@ -580,13 +580,13 @@ send_message(Objid listener, network_handle nh, const char *msg_name, ...)
     va_start(args, msg_name);
     if (get_server_option(listener, msg_name, &msg)) {
         if (msg.type == TYPE_STR)
-            network_send_line(nh, msg.v.str.c_str(), 1, 1);
+            network_send_line(nh, msg.v.str, 1, 1);
         else if (msg.type == TYPE_LIST) {
             int i;
 
             for (i = 1; i <= msg.v.list[0].v.num; i++)
                 if (msg.v.list[i].type == TYPE_STR)
-                    network_send_line(nh, msg.v.list[i].v.str.c_str(), 1, 1);
+                    network_send_line(nh, msg.v.list[i].v.str, 1, 1);
         }
         free_var(msg);
     } else          /* Use default message */
@@ -1064,9 +1064,9 @@ read_stdin_line(const char *prompt)
 }
 
 static void
-emergency_notify(Objid player, const char *line)
+emergency_notify(Objid player, StrView line)
 {
-    printf("#%" PRIdN " <- %s\n", player, line);
+    printf("#%" PRIdN " <- %.*s\n", player, line.len, line.p);
 }
 
 static int
@@ -1171,7 +1171,7 @@ emergency_mode()
                                                 wizard, debug, wizard, "",
                                                 &result)) {
                     case OUTCOME_DONE:
-                        unparse_value(s, result);
+                        unparse_value(s, result, 1);
                         printf("=> %s\n", reset_stream(s));
                         free_var(result);
                         break;
@@ -1189,7 +1189,7 @@ emergency_mode()
                 printf("** %" PRIdN " errors during parsing:\n",
                        errors.v.list[0].v.num);
                 for (i = 1; i <= errors.v.list[0].v.num; i++)
-                    printf("  %s\n", errors.v.list[i].v.str.c_str());
+                    printf("  %s\n", errors.v.list[i].v.str.c_trunc());
             }
             free_var(errors);
         } else {
@@ -1197,12 +1197,12 @@ emergency_mode()
             nargs = words.v.list[0].v.num - 1;
             if (nargs < 0)
                 continue;
-            command = words.v.list[1].v.str.c_str();
+            command = words.v.list[1].v.str.data();
 
             if ((!strcasecmp(command, "program")
                     || !strcasecmp(command, ".program"))
                     && nargs == 1) {
-                const char *verbref = words.v.list[2].v.str.c_str();
+                const char *verbref = words.v.list[2].v.str.data();
                 std::optional<VerbRef> h;
                 const char *message, *vname;
 
@@ -1232,7 +1232,7 @@ emergency_mode()
                         printf("** %" PRIdN " errors during parsing:\n",
                                errors.v.list[0].v.num);
                         for (i = 1; i <= errors.v.list[0].v.num; i++)
-                            printf("  %s\n", errors.v.list[i].v.str.c_str());
+                            printf("  %s\n", errors.v.list[i].v.str.c_trunc());
                         printf("Verb not programmed.\n");
                     }
 
@@ -1240,7 +1240,7 @@ emergency_mode()
                     free_var(errors);
                 }
             } else if (!strcasecmp(command, "list") && nargs == 1) {
-                const char *verbref = words.v.list[2].v.str.c_str();
+                const char *verbref = words.v.list[2].v.str.data();
                 std::optional<VerbRef> h;
                 const char *message, *vname;
 
@@ -1254,7 +1254,7 @@ emergency_mode()
                 } else
                     printf("%s\n", message);
             } else if (!strcasecmp(command, "disassemble") && nargs == 1) {
-                const char *verbref = words.v.list[2].v.str.c_str();
+                const char *verbref = words.v.list[2].v.str.data();
                 std::optional<VerbRef> h;
                 const char *message, *vname;
 
@@ -1277,7 +1277,7 @@ emergency_mode()
             } else if (!strcasecmp(command, "debug") && nargs == 0) {
                 debug = !debug;
             } else if (!strcasecmp(command, "wizard") && nargs == 1
-                       && sscanf(words.v.list[2].v.str.c_str(), "#%" PRIdN, &wizard) == 1) {
+                       && sscanf(words.v.list[2].v.str.data(), "#%" PRIdN, &wizard) == 1) {
                 printf("** Switching to wizard #%" PRIdN "...\n", wizard);
             } else if (!strcasecmp(command, "help") || !strcasecmp(command, "?")) {
                 printf(";EXPR                 "
@@ -1336,7 +1336,7 @@ run_do_start_script(Var code)
                             Var::new_obj(SYSTEM_OBJECT), "do_start_script", code, "",
                             &result)) {
         case OUTCOME_DONE:
-            unparse_value(s, result);
+            unparse_value(s, result, 1);
             oklog("SCRIPT: => %s\n", reset_stream(s));
             free_var(result);
             break;
@@ -1661,7 +1661,7 @@ is_trusted_proxy(Objid connection)
         const char *ip = network_ip_address(existing_h->nhandle);
 
         for (i = 1; i <= proxies.v.list[0].v.num; i++) {
-            if (proxies.v.list[i].type == TYPE_STR && strcmp(ip, proxies.v.list[i].v.str.c_str()) == 0) {
+            if (proxies.v.list[i].type == TYPE_STR && str_cmp(ip, proxies.v.list[i].v.str) == 0) {
                 found = true;
                 break;
             }
@@ -1853,7 +1853,7 @@ is_player_connected(Objid player)
 }
 
 void
-notify(Objid player, const char *message)
+notify(Objid player, StrView message)
 {
     shandle *h = find_shandle(player);
 
@@ -1905,7 +1905,7 @@ read_active_connections(DbReader& r)
         errlog("READ_ACTIVE_CONNECTIONS: Bad active connections count.\n");
         return 0;
     } else if (c == ' ') {
-        if (strcmp(r.read_string(), "with listeners") != 0) {
+        if (strcmp(r.read_string().p, "with listeners") != 0) {
             errlog("READ_ACTIVE_CONNECTIONS: Bad listeners tag.\n");
             return 0;
         } else
@@ -2712,7 +2712,7 @@ static package
 bf_shutdown(Var arglist, Byte next, void *vdata, Objid progr)
 {
     const int nargs = arglist.v.list[0].v.num;
-    const char *message = (nargs >= 1 ? arglist.v.list[1].v.str.c_str() : nullptr);
+    const char *message = (nargs >= 1 ? arglist.v.list[1].v.str.c_trunc() : nullptr);
     const int unclean_shutdown = (nargs >= 2 ? is_true(arglist.v.list[2]) : 0);
 
     if (!db->is_wizard(progr)) {
@@ -3014,7 +3014,7 @@ name_lookup_callback(Var arglist, Var *ret, void *extra_data)
             ret->v.str = name;
 
             if (rewrite_connect_name && status == 0)
-                if (network_name_lookup_rewrite(who, name.c_str(), nh) != 0)
+                if (network_name_lookup_rewrite(who, name.c_trunc(), nh) != 0)
                     make_error_map(E_INVARG, "Failed to rewrite connection name.", ret);
         }
     }
@@ -3045,7 +3045,7 @@ static package
 bf_notify(Var arglist, Byte next, void *vdata, Objid progr)
 {   /* (player, string [, no_flush]) */
     Objid conn = arglist.v.list[1].v.obj;
-    const char *line = arglist.v.list[2].v.str.c_str();
+    Str line = arglist.v.list[2].v.str;
     int no_flush = (arglist.v.list[0].v.num > 2
                     ? is_true(arglist.v.list[3])
                     : 0);
@@ -3063,13 +3063,13 @@ bf_notify(Var arglist, Byte next, void *vdata, Objid progr)
     if (h && !h->disconnect_me.load()) {
         if (h->binary) {
             int length;
+            const char *bytes = binary_to_raw_bytes(line, &length);
 
-            line = binary_to_raw_bytes(line, &length);
-            if (!line) {
+            if (!bytes) {
                 free_var(arglist);
                 return make_error_pack(E_INVARG);
             }
-            r.v.num = network_send_bytes(h->nhandle, line, length, !no_flush);
+            r.v.num = network_send_bytes(h->nhandle, bytes, length, !no_flush);
         } else
             r.v.num = network_send_line(h->nhandle, line, !no_flush, !no_newline);
     } else {
@@ -3099,14 +3099,15 @@ static package
 bf_set_connection_option(Var arglist, Byte next, void *vdata, Objid progr)
 {   /* (conn, option, value) */
     Objid oid = arglist.v.list[1].v.obj;
-    const char *option = arglist.v.list[2].v.str.c_str();
+    /* null if the name has a NUL in it, which no option name has */
+    const char *option = str_c_text(arglist.v.list[2].v.str);
     Var value = arglist.v.list[3];
     shandle *h = find_shandle(oid);
     enum error e = E_NONE;
 
     if (oid != progr && !db->is_wizard(progr))
         e = E_PERM;
-    else if (!h || h->disconnect_me.load()
+    else if (!h || h->disconnect_me.load() || !option
              || (!server_set_connection_option(h, option, value)
                  && !tasks_set_connection_option(h->tasks, option, value)
                  && !network_set_connection_option(h->nhandle, option, value)))
@@ -3124,11 +3125,11 @@ bf_connection_options(Var arglist, Byte next, void *vdata, Objid progr)
 {   /* (conn [, opt-name]) */
     Objid oid = arglist.v.list[1].v.obj;
     int nargs = arglist.v.list[0].v.num;
-    const char *oname = (nargs >= 2 ? arglist.v.list[2].v.str.c_str() : nullptr);
+    const char *oname = (nargs >= 2 ? str_c_text(arglist.v.list[2].v.str) : nullptr);
     shandle *h = find_shandle(oid);
     Var ans;
 
-    if (!h || h->disconnect_me.load()) {
+    if (!h || h->disconnect_me.load() || (nargs >= 2 && !oname)) {
         free_var(arglist);
         return make_error_pack(E_INVARG);
     } else if (oid != progr && !db->is_wizard(progr)) {
@@ -3255,7 +3256,13 @@ bf_listen(Var arglist, Byte next, void *vdata, Objid progr)
                 e = E_INVARG;
                 sprintf(error_msg, "Certificate path should be a string");
             } else {
-                certificate_path = strdup(value.v.str.c_str());
+                const char *path = str_c_text(value.v.str);
+
+                if (!path) {
+                    e = E_INVARG;
+                    sprintf(error_msg, "Certificate path contains a NUL");
+                } else
+                    certificate_path = strdup(path);
             }
         }
 
@@ -3264,7 +3271,13 @@ bf_listen(Var arglist, Byte next, void *vdata, Objid progr)
                 e = E_INVARG;
                 sprintf(error_msg, "Private key path should be a string");
             } else {
-                key_path = strdup(value.v.str.c_str());
+                const char *path = str_c_text(value.v.str);
+
+                if (!path) {
+                    e = E_INVARG;
+                    sprintf(error_msg, "Private key path contains a NUL");
+                } else
+                    key_path = strdup(path);
             }
         }
 #endif
@@ -3275,8 +3288,13 @@ bf_listen(Var arglist, Byte next, void *vdata, Objid progr)
         if (maplookup(options, print_messages_key, &value, 0) != nullptr && is_true(value))
             print_messages = 1;
 
-        if (maplookup(options, interface_key, &value, 0) != nullptr && value.type == TYPE_STR)
-            interface = value.v.str.c_str();
+        if (maplookup(options, interface_key, &value, 0) != nullptr && value.type == TYPE_STR) {
+            interface = str_c_text(value.v.str);
+            if (!interface) {
+                e = E_INVARG;
+                sprintf(error_msg, "Interface name contains a NUL");
+            }
+        }
     }
 
     if (e == E_NONE) {

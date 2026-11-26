@@ -79,7 +79,7 @@ typedef struct suspended_task {
 } suspended_task;
 
 typedef struct {
-    Str string;
+    Str string;			/* one line: no NUL and no newline */
     int length;
     struct task *next_itail;    /* see tqueue.first_itail */
 } input_task;
@@ -335,7 +335,8 @@ icmd_set_flags(tqueue * tq, Var list)
             int icmd;
             if (list.v.list[i].type != TYPE_STR)
                 return 0;
-            icmd = icmd_index(list.v.list[i].v.str.c_str());
+            icmd = (str_c_text(list.v.list[i].v.str)
+                    ? icmd_index(list.v.list[i].v.str.data()) : 0);
             if (!icmd)
                 return 0;
             newflags |= (1 << icmd);
@@ -594,8 +595,10 @@ dequeue_input_task(tqueue * tq, enum dequeue_how how)
                 /* drop the quoting prefix */
                 Str quoted = t->t.input.string;
 
-                t->t.input.string = str_dup(quoted.c_str()
-                                            + oob_quote_prefix_length);
+                t->t.input.string = str_new(quoted.data()
+                                            + oob_quote_prefix_length,
+                                            quoted.bytes()
+                                            - oob_quote_prefix_length);
                 free_str(quoted);
             }
             t->kind = TASK_INBAND;
@@ -650,7 +653,7 @@ new_task_id(void)
 }
 
 static void
-start_programming(tqueue * tq, char *argstr)
+start_programming(tqueue * tq, const char *argstr)
 {
     std::optional<VerbRef> h;
     const char *message, *vname;
@@ -669,7 +672,7 @@ start_programming(tqueue * tq, char *argstr)
         tq->program_verb = str_dup(vname);
 #ifdef LOG_CODE_CHANGES
         Str name = db->object_name(tq->player);
-        oklog("CODE_CHANGE: %s (#%" PRIdN ") set verb #%" PRIdN ":%s via .PROGRAM\n", name.c_str(), tq->player, tq->program_object, tq->program_verb.c_str());
+        oklog("CODE_CHANGE: %s (#%" PRIdN ") set verb #%" PRIdN ":%s via .PROGRAM\n", name.c_trunc(), tq->player, tq->program_object, tq->program_verb.c_trunc());
         free_str(name);
 #endif
     }
@@ -696,7 +699,7 @@ my_getc(void *data)
     struct task_state *s = (task_state *)data;
 
     if (*(s->input) != '\0')
-        return *(s->input++);
+        return (unsigned char) *(s->input++);	/* byte 0xFF is not EOF */
     else
         return EOF;
 }
@@ -765,7 +768,7 @@ find_verb_on(Objid oid, Parsed_Command * pc, std::optional<VerbRef> * vh)
     if (!db->valid(oid))
         return 0;
 
-    *vh = db->find_command_verb(oid, pc->verb.c_str(),
+    *vh = db->find_command_verb(oid, pc->verb,
                                (pc->dobj == oid ? ASPEC_THIS
                                 : pc->dobj == NOTHING ? ASPEC_NONE
                                 : ASPEC_ANY),
@@ -780,7 +783,7 @@ find_verb_on(Objid oid, Parsed_Command * pc, std::optional<VerbRef> * vh)
 static int
 do_intrinsic_command(tqueue * tq, Parsed_Command * pc)
 {
-    int icmd = icmd_index(pc->verb.c_str());
+    int icmd = icmd_index(pc->verb.data());
     if (!(icmd && (tq->icmds & (1 << icmd))))
         return 0;
     switch (icmd) {
@@ -793,15 +796,15 @@ do_intrinsic_command(tqueue * tq, Parsed_Command * pc)
             if (pc->args.v.list[0].v.num != 1)
                 notify(tq->player, "Usage:  .program object:verb");
             else
-                start_programming(tq, (char *) pc->args.v.list[1].v.str.c_str());
+                start_programming(tq, pc->args.v.list[1].v.str.data());
             break;
         case ICMD_PREFIX:
         case ICMD_OUTPUTPREFIX:
-            set_delimiter(&(tq->output_prefix), pc->argstr.c_str());
+            set_delimiter(&(tq->output_prefix), pc->argstr.data());
             break;
         case ICMD_SUFFIX:
         case ICMD_OUTPUTSUFFIX:
-            set_delimiter(&(tq->output_suffix), pc->argstr.c_str());
+            set_delimiter(&(tq->output_suffix), pc->argstr.data());
             break;
     }
     return 1;
@@ -1169,7 +1172,7 @@ flush_input(tqueue * tq, int show_messages)
         while ((t = dequeue_input_task(tq, DQ_FIRST)) != nullptr) {
             /* TODO*** flush only non-TASK_OOB tasks ??? */
             if (show_messages) {
-                stream_printf(s, ">>     %s", t->t.input.string.c_str());
+                stream_printf(s, ">>     %s", t->t.input.string.c_trunc());
                 notify(tq->player, reset_stream(s));
             }
             free_task(t, 1);
@@ -1187,7 +1190,7 @@ new_input_task(task_queue q, const char *input, int binary, bool out_of_band)
 {
     tqueue *tq = (tqueue *)q.ptr;
 
-    if (!tq->flush_cmd.is_null() && strcasecmp(input, tq->flush_cmd.c_str()) == 0) {
+    if (!tq->flush_cmd.is_null() && str_casecmp(input, tq->flush_cmd) == 0) {
         flush_input(tq, 1);
         return;
     }
@@ -1480,17 +1483,17 @@ create_or_extend(Var in, const char *_new, int newlen)
     Var out;
 
     if (in.type == TYPE_STR) {
-        stream_add_string(s, in.v.str.c_str());
+        stream_add_str(s, in.v.str);
         stream_add_raw_bytes_to_binary(s, _new, newlen);
         free_var(in);
         out.type = TYPE_STR;
-        out.v.str = str_dup(reset_stream(s));
+        out.v.str = str_from_stream(s);
     }
     else {
         stream_add_raw_bytes_to_binary(s, _new, newlen);
         free_var(in);
         out.type = TYPE_STR;
-        out.v.str = str_dup(reset_stream(s));
+        out.v.str = str_from_stream(s);
     }
 
     return out;
@@ -1702,7 +1705,7 @@ run_ready_tasks(void)
                         panic_moo("Unexpected task kind in run_ready_tasks()");
                         break;
                     case TASK_OOB:
-                        do_out_of_band_command(tq, t->t.input.string.c_str());
+                        do_out_of_band_command(tq, t->t.input.string.data());
                         did_one = 1;
                         break;
                     case TASK_BINARY:
@@ -1710,7 +1713,7 @@ run_ready_tasks(void)
                         if (tq->reading && tq->parsing) {
                             int done = 0;
                             int len;
-                            const char *binary = binary_to_raw_bytes(t->t.input.string.c_str(), &len);
+                            const char *binary = binary_to_raw_bytes(t->t.input.string, &len);
                             if (binary == nullptr) {
                                 /* This can happen if someone forces an
                                  * invalid binary string as input on this
@@ -1780,10 +1783,10 @@ run_ready_tasks(void)
                              * couldn't come up with a good reason to keep that
                              * restriction.
                              */
-                            add_command_to_history(tq->player, t->t.input.string.c_str());
+                            add_command_to_history(tq->player, t->t.input.string.data());
                             did_one = (tq->player >= 0
                                        ? do_command_task
-                                       : do_login_task) (tq, t->t.input.string.c_str());
+                                       : do_login_task) (tq, t->t.input.string.data());
                         }
                         break;
                     case TASK_FORKED:
@@ -2152,7 +2155,7 @@ read_task_queue(DbReader& r)
                    interrupted_count);
             return 0;
         }
-        if ((status = r.read_string()) == nullptr) {
+        if ((status = r.read_string().p) == nullptr) {
             errlog("READ_TASK_QUEUE: Bad interrupted task status, count = %d\n",
                    interrupted_count);
             return 0;
@@ -2243,7 +2246,7 @@ find_verb_for_programming(Objid player, const char *verbref,
 	Str vnames = db->verb_names(*h);
 
 	stream_printf(str, "Now programming %s:%s.  Use \".\" to end.",
-		      oname.c_str(), vnames.c_str());
+		      oname.c_trunc(), vnames.c_trunc());
 	free_str(oname);
 	free_str(vnames);
 	*message = reset_stream(str);
@@ -2908,10 +2911,19 @@ static package
 bf_force_input(Var arglist, Byte next, void *vdata, Objid progr)
 {   /* (conn, string [, at_front]) */
     Objid conn = arglist.v.list[1].v.obj;
-    const char *line = arglist.v.list[2].v.str.c_str();
+    StrView input = arglist.v.list[2].v.str;
+    const char *line = input.p;
     int at_front = (arglist.v.list[0].v.num > 2
                     && is_true(arglist.v.list[3]));
     tqueue *tq;
+
+    /* An input line is one line of text, as it would come from the
+     * network.
+     */
+    if (input.has_nul() || memchr(input.p, '\n', input.len)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
 
     if (!db->is_wizard(progr) && progr != conn) {
         free_var(arglist);

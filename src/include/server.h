@@ -296,7 +296,7 @@ extern void player_switched(Objid old_id, Objid new_id, bool silent);
 extern void player_connected(Objid old_id, Objid new_id,
 			     bool is_newly_created);
 extern int is_player_connected(Objid player);
-extern void notify(Objid player, const char *message);
+extern void notify(Objid player, StrView message);
 extern void boot_player(Objid player);
 
 extern void write_active_connections(DbWriter&);

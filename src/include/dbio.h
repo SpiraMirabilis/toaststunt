@@ -77,7 +77,7 @@ public:
     Objid read_objid();
     double read_float();
 
-    const char *read_string();
+    StrView read_string();
 				/* The returned string is in private storage of
 				 * the reader, valid until the next read, so
 				 * the caller should str_dup() it if it is to
@@ -138,7 +138,16 @@ public:
     void write_objid(Objid);
     void write_float(double);
 
-    void write_string(const char *);
+    void write_string(StrView);
+				/* A newline or NUL in the string is written
+				 * in a form that needs DBV_Unicode.
+				 */
+
+    bool needs_unicode() const { return _needs_unicode; }
+    void set_needs_unicode() { _needs_unicode = true; }
+				/* Has anything been written that only a
+				 * reader of DBV_Unicode or later understands?
+				 */
 				/* The given string should not contain any
 				 * newline characters.
 				 */
@@ -155,6 +164,7 @@ private:
     DbWriter& operator=(const DbWriter&);
 
     FILE *_out;
+    bool _needs_unicode = false;
 };
 
 #endif				/* !DBIO_h */

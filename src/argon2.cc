@@ -15,15 +15,15 @@ static void argon2_thread_callback(Var arglist, Var *r, void *extra_data)
     const int nargs = arglist.v.list[0].v.num;
 
     // password, salt, iterations, memory, parallelism
-    const char *str = arglist.v.list[1].v.str.c_str();
-    const char *salt = arglist.v.list[2].v.str.c_str();
+    const char *str = arglist.v.list[1].v.str.data();
+    const char *salt = arglist.v.list[2].v.str.data();
     const uint32_t outlen = 32;                                              // Hash output length.
     const argon2_type type = Argon2_id;
     const uint32_t t_cost = nargs >= 3 ? arglist.v.list[3].v.num : 3;        // Iterations
     const uint32_t m_cost = nargs >= 4 ? arglist.v.list[4].v.num : 4096;     // Memory usage (kb)
     const uint32_t parallelism = nargs >= 5 ? arglist.v.list[5].v.num : 1;   // Number of threads
-    const size_t saltlen = strlen(salt);
-    const size_t len = strlen(str);
+    const size_t saltlen = arglist.v.list[2].v.str.bytes();
+    const size_t len = arglist.v.list[1].v.str.bytes();
 
     if (saltlen > UINT32_MAX)
         return make_error_map(E_INVARG, "salt too long", r);
@@ -73,11 +73,12 @@ bf_argon2(Var arglist, Byte next, void *vdata, Objid progr)
 
 static void argon2_verify_thread_callback(Var arglist, Var *r, void *extra_data)
 {
-    const char *encoded = arglist.v.list[1].v.str.c_str();
-    const char *str = arglist.v.list[2].v.str.c_str();
-    const size_t len = strlen(str);
+    const char *encoded = str_c_text(arglist.v.list[1].v.str);
+    const char *str = arglist.v.list[2].v.str.data();
+    const size_t len = arglist.v.list[2].v.str.bytes();
 
-    int result = argon2_verify(encoded, str, len, Argon2_id);
+    /* an encoded hash holding a NUL matches nothing */
+    int result = encoded ? argon2_verify(encoded, str, len, Argon2_id) : ARGON2_DECODING_FAIL;
 
     r->type = TYPE_INT;
 

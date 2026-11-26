@@ -123,7 +123,7 @@ gen_waif_propdefs(Objid _class)
     wpd->length = cnt;
     for (int i = 0; i < cnt; ++i) {
         wpd->defs[i].name = names[i];   /* takes the reference */
-        wpd->defs[i].hash = str_hash(names[i].c_str());
+        wpd->defs[i].hash = str_hash(names[i]);
     }
     db->set_waif_propdefs(_class, wpd);
     free_var(ancestors);
@@ -154,7 +154,7 @@ waif_rename_propdef(void *propdefs, Str old, Str _new)
             if (wpd->defs[i].name.same(old)) {
                 free_str(old);
                 wpd->defs[i].name = str_ref(_new);
-                wpd->defs[i].hash = str_hash(_new.c_str());
+                wpd->defs[i].hash = str_hash(_new);
                 return wpd;
             }
         panic_moo("waif_rename_propdef(): missing old propdef?");
@@ -283,7 +283,7 @@ new_waif(Objid _class, Objid owner)
  * the offset into this waif's propvals.
  */
 static int
-find_propval_offset(Waif *w, const char *name, int *pidx)
+find_propval_offset(Waif *w, StrView name, int *pidx)
 {
     int i, j, idx;
     int hash = str_hash(name);
@@ -292,7 +292,7 @@ find_propval_offset(Waif *w, const char *name, int *pidx)
     /* First find the offset into the list of possible properties
      */
     for (i = 0, pd = w->propdefs->defs; i < w->propdefs->length; ++i, ++pd)
-        if (pd->hash == hash && !strcasecmp(pd->name.c_str(), name))
+        if (pd->hash == hash && str_caseeq(pd->name, name))
             goto found;
     return -2;
 
@@ -652,7 +652,7 @@ waif_property_allows(Waif *w, const PropRef& h, Objid progr, db_prop_flag flag)
  * could already be invalid.
  */
 enum error
-waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
+waif_get_prop(Waif *w, StrView name, Var *prop, Objid progr)
 {
     std::optional<PropRef> h;
     static Stream *s;
@@ -660,18 +660,18 @@ waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
 
     update_waif_propdefs(w);
 
-    if (!strcasecmp(name, "owner")) {
+    if (str_caseeq(name, "owner")) {
         prop->type = TYPE_OBJ;
         prop->v.obj = w->owner;
         return E_NONE;
-    } else if (!strcasecmp(name, "class")) {
+    } else if (str_caseeq(name, "class")) {
         prop->type = TYPE_OBJ;
         prop->v.obj = w->_class;
         return E_NONE;
-    } else if (!strcasecmp(name, "wizard")) {
+    } else if (str_caseeq(name, "wizard")) {
         *prop = zero;
         return E_NONE;
-    } else if (!strcasecmp(name, "programmer")) {
+    } else if (str_caseeq(name, "programmer")) {
         *prop = zero;
         return E_NONE;
     } else if (!db->valid(w->_class))
@@ -683,8 +683,9 @@ waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
     if (!s)
         s = new_stream(50);
     stream_add_char(s, WAIF_PROP_PREFIX);
-    stream_add_string(s, name);
-    name = reset_stream(s);
+    stream_add_str(s, name);
+    name = StrView(stream_contents(s), stream_length(s));
+    reset_stream(s);
 
     /* First find the in offset into the waif's own propvals for
      * this property.  This will tell us more quickly if it doesn't
@@ -728,7 +729,7 @@ waif_get_prop(Waif *w, const char *name, Var *prop, Objid progr)
 /* called from execute.c run() when setting a property value
  */
 enum error
-waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
+waif_put_prop(Waif *w, StrView name, Var val, Objid progr)
 {
     std::optional<PropRef> h;
     static Stream *s;
@@ -737,7 +738,7 @@ waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
 
     update_waif_propdefs(w);
 
-    if (!strcasecmp(name, "owner") || !strcasecmp(name, "class"))
+    if (str_caseeq(name, "owner") || str_caseeq(name, "class"))
         /* FYI, allowing these assignments would work, because
          * .owner can be anything without changing the waif, and
          * .class can change and the magic of update_waif_propdefs()
@@ -746,9 +747,9 @@ waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
          * lazy in this case).
          */
         return E_PERM;
-    else if (!strcasecmp(name, "wizard"))
+    else if (str_caseeq(name, "wizard"))
         return E_PERM;
-    else if (!strcasecmp(name, "programmer"))
+    else if (str_caseeq(name, "programmer"))
         return E_PERM;
     else if (!db->valid(w->_class))
         return E_INVIND;
@@ -759,8 +760,9 @@ waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
     if (!s)
         s = new_stream(50);
     stream_add_char(s, WAIF_PROP_PREFIX);
-    stream_add_string(s, name);
-    name = reset_stream(s);
+    stream_add_str(s, name);
+    name = StrView(stream_contents(s), stream_length(s));
+    reset_stream(s);
 
     /* First find the in offset into the waif's own propvals for
      * this property.  This will tell us more quickly if it doesn't
@@ -1193,7 +1195,7 @@ waif_restore_props(Waif *w, std::vector<std::pair<std::string, Var>>& props)
         int i;
 
         for (i = 0; i < pd->length; ++i)
-            if (!strcasecmp(pd->defs[i].name.c_str(), p.first.c_str()))
+            if (!str_casecmp(pd->defs[i].name, p.first))
                 break;
         if (i < pd->length && p.second.type != TYPE_CLEAR)
             vals.push_back(std::make_pair(i, p.second));

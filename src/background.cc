@@ -295,8 +295,11 @@ bf_threads(Var arglist, Byte next, void *vdata, Objid progr)
 static package bf_thread_pool(Var arglist, Byte next, void *vdata, Objid progr)
 {
     const int nargs = arglist.v.list[0].v.num;
-    const char* func = arglist.v.list[1].v.str.c_str();
-    const char* pool = arglist.v.list[2].v.str.c_str();
+    /* copied: the arguments are freed straight away */
+    const std::string func_name(arglist.v.list[1].v.str.data(), arglist.v.list[1].v.str.bytes());
+    const std::string pool_name(arglist.v.list[2].v.str.data(), arglist.v.list[2].v.str.bytes());
+    const char* func = func_name.c_str();
+    const char* pool = pool_name.c_str();
     const int value = (nargs > 2 ? arglist.v.list[3].v.num : 0);
     free_var(arglist);
 

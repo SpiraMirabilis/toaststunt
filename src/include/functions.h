@@ -62,7 +62,7 @@ enum abort_reason {
 package make_abort_pack(enum abort_reason reason);
 package make_error_pack(enum error err);
 package make_raise_pack(enum error err, const char *msg, Var value);
-package make_x_not_found_pack(enum error err, const char *msg, Objid the_object);
+package make_x_not_found_pack(enum error err, StrView msg, Objid the_object);
 package make_var_pack(Var v);
 package no_var_pack(void);
 package make_call_pack(Byte pc, void *data);
@@ -86,7 +86,7 @@ typedef void *(*bf_read_type) (DbReader&);
    func_not_found signal will not */
 
 extern const char *name_func_by_num(unsigned);
-extern unsigned number_func_by_name(const char *);
+extern unsigned number_func_by_name(StrView);
 
 extern unsigned register_function(const char *, int, int, bf_type,...);
 extern unsigned register_function_with_read_write(const char *, int, int,

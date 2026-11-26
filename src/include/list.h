@@ -46,7 +46,10 @@ extern Var substr(Var str, int lower, int upper);
 extern Var strget(Var str, int i);
 
 extern Str value2str(Var);
-extern void unparse_value(Stream *, Var);
+extern void unparse_value(Stream *, Var, int escape_controls = 0);
+
+/* Counts the escapes written that servers before DBV_Unicode do not read. */
+extern int unparse_new_escapes;
 
 extern Var emptylist; /* Bandaid: See list.cc */
 

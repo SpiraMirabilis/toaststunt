@@ -88,10 +88,8 @@ stream_delete_char(Stream * s)
 }
 
 void
-stream_add_string(Stream * s, const char *string)
+stream_add_bytes(Stream * s, const char *bytes, int len)
 {
-    int len = strlen(string);
-
     if (s->current + len >= s->buflen) {
         int newlen = s->buflen * 2;
 
@@ -99,8 +97,24 @@ stream_add_string(Stream * s, const char *string)
             newlen = s->current + len + 1;
         grow(s, newlen, len);
     }
-    strcpy(s->buffer + s->current, string);
+    memcpy(s->buffer + s->current, bytes, len);
     s->current += len;
+    s->buffer[s->current] = '\0';
+}
+
+void
+stream_add_string(Stream * s, const char *string)
+{
+    stream_add_bytes(s, string, strlen(string));
+}
+
+Str
+str_from_stream(Stream * s)
+{
+    Str r = str_new(s->buffer, s->current);
+
+    s->current = 0;
+    return r;
 }
 
 void

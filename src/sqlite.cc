@@ -225,9 +225,14 @@ bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
         return make_raise_pack(E_QUOTA, "Too many database connections open.", var_ref(zero));
     }
 
-    const char *unresolved_path = arglist.v.list[1].v.str.c_str();
+    const char *unresolved_path = str_c_text(arglist.v.list[1].v.str);
     const char *path = nullptr;
     int dup_check = -1;
+
+    if (!unresolved_path) {
+        free_var(arglist);
+        return make_raise_pack(E_INVARG, "Invalid database name", var_ref(zero));
+    }
 
     // Check for :memory: or "" database
     if (strcmp(unresolved_path, ":memory:") == 0 || strcmp(unresolved_path, "") == 0)
@@ -369,10 +374,10 @@ static void sqlite_thread_cleanup(void *extra_data)
 static void sqlite_execute_thread_callback(Var args, Var *r, void *extra_data)
 {
     sqlite_conn *handle = (sqlite_conn*)extra_data;
-    const char *query = args.v.list[2].v.str.c_str();
+    const char *query = args.v.list[2].v.str.data();	/* no NUL: see bf_sqlite_execute */
     sqlite3_stmt *stmt;
 
-    int rc = sqlite3_prepare_v2(handle->id, query, -1, &stmt, nullptr);
+    int rc = sqlite3_prepare_v2(handle->id, query, args.v.list[2].v.str.bytes(), &stmt, nullptr);
     if (rc != SQLITE_OK)
     {
         const char *err = sqlite3_errmsg(handle->id);
@@ -388,7 +393,7 @@ static void sqlite_execute_thread_callback(Var args, Var *r, void *extra_data)
         switch (args.v.list[3].v.list[x].type)
         {
             case TYPE_STR:
-                sqlite3_bind_text(stmt, x, args.v.list[3].v.list[x].v.str.c_str(), -1, nullptr);
+                sqlite3_bind_text(stmt, x, args.v.list[3].v.list[x].v.str.data(), args.v.list[3].v.list[x].v.str.bytes(), nullptr);
                 break;
             case TYPE_INT:
                 sqlite3_bind_int(stmt, x, args.v.list[3].v.list[x].v.num);
@@ -474,6 +479,12 @@ bf_sqlite_execute(Var arglist, Byte next, void *vdata, Objid progr)
         return make_var_pack(r);
     }
 
+    /* SQLite would stop reading the statement at a NUL */
+    if (!str_c_text(arglist.v.list[2].v.str)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
     sqlite_conn *handle = sqlite_connections[index];
     handle->locks++;
 
@@ -485,7 +496,7 @@ bf_sqlite_execute(Var arglist, Byte next, void *vdata, Objid progr)
 static void sqlite_query_thread_callback(Var args, Var *r, void *extra_data)
 {
     sqlite_conn *handle = (sqlite_conn*)extra_data;
-    const char *query = args.v.list[2].v.str.c_str();
+    const char *query = args.v.list[2].v.str.data();	/* no NUL: see bf_sqlite_query */
     char *err_msg = nullptr;
 
     sqlite_result *thread_handle = (sqlite_result*)mymalloc(sizeof(sqlite_result), M_STRUCT);
@@ -526,6 +537,12 @@ bf_sqlite_query(Var arglist, Byte next, void *vdata, Objid progr)
         r.type = TYPE_ERR;
         r.v.err = E_INVARG;
         return make_var_pack(r);
+    }
+
+    /* SQLite would stop reading the statement at a NUL */
+    if (!str_c_text(arglist.v.list[2].v.str)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
     }
 
     sqlite_conn *handle = sqlite_connections[index];
@@ -601,7 +618,9 @@ bf_sqlite_limit(Var arglist, Byte next, void *vdata, Objid progr)
     int new_value = arglist.v.list[3].v.num;
 
     if (arglist.v.list[2].type == TYPE_STR) {
-        const char *player_category = arglist.v.list[2].v.str.c_str();
+        const char *player_category = str_c_text(arglist.v.list[2].v.str);
+        if (!player_category)
+            player_category = "";	/* names no category */
         for (auto category_name : categories)
             if (!strcmp(player_category, category_name.str)) {
                 category = category_name.value;

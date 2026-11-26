@@ -199,19 +199,11 @@ append_type(const char *str, var_type type)
  * the heap (unlike the stack VLAs this replaces) so that arbitrarily long
  * JSON strings -- including ones arriving from the network via curl()'s
  * "parse" option, where this runs on a background thread with a small
- * stack -- can never overflow the stack.  Anything after an embedded NUL
- * is truncated, as MOO strings cannot represent NUL. */
+ * stack -- can never overflow the stack.  An embedded NUL is kept. */
 static Str
 counted_str_dup(const char *val, size_t len)
 {
-    char *temp = (char *)malloc(len + 1);
-    if (temp == nullptr)
-        panic_moo("counted_str_dup: allocation failed");
-    memcpy(temp, val, len);
-    temp[len] = '\0';
-    Str r = str_dup(temp);
-    free(temp);
-    return r;
+    return str_new(val, len);
 }
 
 static int
@@ -310,7 +302,7 @@ handle_string(void *ctx, const unsigned char *stringVal, unsigned int stringLen)
             {
                 Str temp = counted_str_dup(val, len);
                 v.type = TYPE_ERR;
-                int err = parse_error(temp.c_str());
+                int err = str_c_text(temp) ? parse_error(temp.data()) : -1;
                 v.v.err = err > -1 ? (error)err : E_NONE;
                 free_str(temp);
                 break;
@@ -427,12 +419,16 @@ generate_key(yajl_gen g, Var v, void *ctx)
         }
         case TYPE_STR:
         {
-            const char *tmp = v.v.str.c_str();
-            size_t len = strlen(tmp);
+            const char *tmp = v.v.str.data();
+            size_t len = v.v.str.bytes();
+            size_t full = len;
             if (MODE_EMBEDDED_TYPES == gctx->mode)
-                if (TYPE_NONE != valid_type(&tmp, &len))
+                if (TYPE_NONE != valid_type(&tmp, &len)) {
+                    /* looks like a typed value: mark it as a string */
                     tmp = append_type(tmp, v.type);
-            return yajl_gen_string(g, (const unsigned char *)tmp, strlen(tmp));
+                    full = strlen(tmp);
+                }
+            return yajl_gen_string(g, (const unsigned char *)tmp, full);
         }
         case TYPE_ANON:
         case TYPE_WAIF:
@@ -500,12 +496,16 @@ generate(yajl_gen g, Var v, void *ctx)
         }
         case TYPE_STR:
         {
-            const char *tmp = v.v.str.c_str();
-            size_t len = strlen(tmp);
+            const char *tmp = v.v.str.data();
+            size_t len = v.v.str.bytes();
+            size_t full = len;
             if (MODE_EMBEDDED_TYPES == gctx->mode)
-                if (TYPE_NONE != valid_type(&tmp, &len))
+                if (TYPE_NONE != valid_type(&tmp, &len)) {
+                    /* looks like a typed value: mark it as a string */
                     tmp = append_type(tmp, v.type);
-            return yajl_gen_string(g, (const unsigned char *)tmp, strlen(tmp));
+                    full = strlen(tmp);
+                }
+            return yajl_gen_string(g, (const unsigned char *)tmp, full);
         }
         case TYPE_MAP:
         {
@@ -660,9 +660,9 @@ bf_parse_json(Var arglist, Byte next, void *vdata, Objid progr)
     int embedded_types = 0;
 
     if (1 < arglist.v.list[0].v.num) {
-        if (!strcasecmp(arglist.v.list[2].v.str.c_str(), "common-subset")) {
+        if (!str_casecmp(arglist.v.list[2].v.str, "common-subset")) {
             embedded_types = 0;
-        } else if (!strcasecmp(arglist.v.list[2].v.str.c_str(), "embedded-types")) {
+        } else if (!str_casecmp(arglist.v.list[2].v.str, "embedded-types")) {
             embedded_types = 1;
         } else {
             free_var(arglist);
@@ -670,13 +670,14 @@ bf_parse_json(Var arglist, Byte next, void *vdata, Objid progr)
         }
     }
 
-    const char *str = arglist.v.list[1].v.str.c_str();
+    const char *str = arglist.v.list[1].v.str.data();
+    size_t str_len = arglist.v.list[1].v.str.bytes();
     int max_depth = server_int_option("json_max_parse_depth", JSON_MAX_PARSE_DEPTH);
 
     package pack;
     Var v;
 
-    if (json_parse_string(str, strlen(str), embedded_types, max_depth, 0, &v))
+    if (json_parse_string(str, str_len, embedded_types, max_depth, 0, &v))
         pack = make_var_pack(v);
     else
         pack = make_error_pack(E_INVARG);
@@ -704,9 +705,9 @@ bf_generate_json(Var arglist, Byte next, void *vdata, Objid progr)
     int nargs = arglist.v.list[0].v.num;
 
     if (nargs >= 2) {
-        if (!strcasecmp(arglist.v.list[2].v.str.c_str(), "common-subset")) {
+        if (!str_casecmp(arglist.v.list[2].v.str, "common-subset")) {
             gctx.mode = MODE_COMMON_SUBSET;
-        } else if (!strcasecmp(arglist.v.list[2].v.str.c_str(), "embedded-types")) {
+        } else if (!str_casecmp(arglist.v.list[2].v.str, "embedded-types")) {
             gctx.mode = MODE_EMBEDDED_TYPES;
         } else {
             free_var(arglist);

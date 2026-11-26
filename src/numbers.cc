@@ -145,9 +145,11 @@ become_integer(Var in, Num *ret, int called_from_toint)
                     *ret = in.v.num;
             break;
         case TYPE_STR:
-            if (!(called_from_toint
-                    ? parse_number(in.v.str.c_str(), ret, 1)
-                    : parse_object(in.v.str.c_str(), ret)))
+            /* text with a NUL in it is not a number */
+            if (!str_c_text(in.v.str)
+                    || !(called_from_toint
+                         ? parse_number(in.v.str.data(), ret, 1)
+                         : parse_object(in.v.str.data(), ret)))
                 *ret = 0;
             break;
         case TYPE_OBJ:
@@ -183,7 +185,8 @@ become_float(Var in, double *ret)
                     *ret = (double) in.v.num;
             break;
         case TYPE_STR:
-            if (!parse_float(in.v.str.c_str(), ret) || !IS_REAL(*ret))
+            if (!str_c_text(in.v.str)
+                    || !parse_float(in.v.str.data(), ret) || !IS_REAL(*ret))
                 return E_INVARG;
             break;
         case TYPE_OBJ:
@@ -851,7 +854,7 @@ bf_random_bytes(Var arglist, Byte next, void *vdata, Objid progr)
         stream_add_raw_bytes_to_binary(s, (char *)out, len);
 
         r.type = TYPE_STR;
-        r.v.str = str_dup(stream_contents(s));
+        r.v.str = str_from_stream(s);
         p = make_var_pack(r);
     }
     catch (stream_too_big& exception) {
