@@ -427,6 +427,12 @@ call_checkpoint_notifier(int successful)
     run_server_task(-1, Var::new_obj(SYSTEM_OBJECT), "checkpoint_finished", args, "", nullptr);
 }
 
+void
+server_checkpoint_finished(bool successful)
+{
+    checkpoint_finished = successful ? 2 : 1;	/* see main_loop() */
+}
+
 static void
 child_completed_signal(int sig)
 {
@@ -871,18 +877,16 @@ main_loop(void)
             run_server_task(-1, Var::new_obj(SYSTEM_OBJECT), "checkpoint_started",
                             new_list(0), "", nullptr);
             network_process_io(0);
-            if (!db->checkpoints_fork())
+            if (!db->checkpoints_async())
                 call_checkpoint_notifier(db->flush(FLUSH_ALL_NOW));
             else if (!db->flush(FLUSH_ALL_NOW))
                 call_checkpoint_notifier(0);
             set_checkpoint_timer(0);
         }
-#ifndef UNFORKED_CHECKPOINTS
         if (checkpoint_finished) {
             call_checkpoint_notifier(checkpoint_finished - 1);
             checkpoint_finished = 0;
         }
-#endif
 
         recycle_anonymous_objects();
         recycle_waifs();

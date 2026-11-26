@@ -147,9 +147,9 @@ public:
     int load(void) override;
     int flush(enum db_flush_type type) override;
 #ifdef UNFORKED_CHECKPOINTS
-    bool checkpoints_fork(void) override { return false; }
+    bool checkpoints_async(void) override { return false; }
 #else
-    bool checkpoints_fork(void) override { return true; }
+    bool checkpoints_async(void) override { return true; }
 #endif
     Num disk_size(void) override;
     void shutdown(void) override;
@@ -469,6 +469,11 @@ protected:
 
     /* Helpers shared with other backends (flatfile_db_json.cc). */
     std::string json_encode_value(Var v);
+public:
+    typedef std::function<Objid(Var)> AnonResolver;
+    static std::string json_encode_value(Var v, const AnonResolver& anon);
+				/* Thread-safe; see gen_value(). */
+protected:
     bool json_decode_value(const std::string& text, Var *out);
 				/* Returns false (after logging) if TEXT is
 				 * not a valid encoded value. */

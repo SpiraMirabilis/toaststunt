@@ -349,19 +349,27 @@ gen_tagged_true(JsonWriter& g, const char *tag)
 }
 
 struct map_gen_data {
-    FlatFileDatabase *db;
+    const FlatFileDatabase::AnonResolver *anon;
     JsonWriter *g;
 };
 
-void
-FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
+/* Writes value V.  Anonymous objects are written as the ids ANON returns.
+ * This does not depend on the database's state (other than through ANON)
+ * and allocates nothing through mymalloc(), so it may run on another
+ * thread while V is kept alive (and therefore unchanged) by a reference --
+ * unless V contains a waif: waifs change in place, and are numbered
+ * through waif_dump(), between waif_before_saving() and
+ * waif_after_saving() on the main thread.
+ */
+static void
+gen_value(JsonWriter& g, Var v, const FlatFileDatabase::AnonResolver& anon)
 {
     switch ((int) v.type) {
     case TYPE_ITER:
 	{
 	    /* As in DbWriter::write_var(): don't write out the iterator. */
 	    var_pair pair;
-	    json_gen_value(g, iterget(v, &pair) ? pair.a : clear);
+	    gen_value(g, iterget(v, &pair) ? pair.a : clear, anon);
 	}
 	break;
     case TYPE_INT:
@@ -393,12 +401,12 @@ FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
     case TYPE_LIST:
 	g.begin_array();
 	for (int i = 1; i <= v.v.list[0].v.num; i++)
-	    json_gen_value(g, v.v.list[i]);
+	    gen_value(g, v.v.list[i], anon);
 	g.end_array();
 	break;
     case TYPE_MAP:
 	{
-	    map_gen_data d = { this, &g };
+	    map_gen_data d = { &anon, &g };
 
 	    g.begin_object();
 	    gen_key(g, "map");
@@ -407,8 +415,8 @@ FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
 		    map_gen_data *d = (map_gen_data *) data;
 
 		    d->g->begin_array();
-		    d->db->json_gen_value(*d->g, key);
-		    d->db->json_gen_value(*d->g, value);
+		    gen_value(*d->g, key, *d->anon);
+		    gen_value(*d->g, value, *d->anon);
 		    d->g->end_array();
 		    return 0;
 		}, &d);
@@ -417,7 +425,7 @@ FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
 	}
 	break;
     case TYPE_ANON:
-	gen_tagged_int(g, "anon", anon_ref_id(v));
+	gen_tagged_int(g, "anon", anon(v));
 	break;
     case TYPE_CLEAR:
 	gen_tagged_true(g, "clear");
@@ -461,7 +469,7 @@ FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
 		for (auto& p : d.props) {
 		    g.begin_array();
 		    gen_int(g, p.first);
-		    json_gen_value(g, p.second);
+		    gen_value(g, p.second, anon);
 		    g.end_array();
 		}
 		g.end_array();
@@ -475,6 +483,12 @@ FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
 	g.null();
 	break;
     }
+}
+
+void
+FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
+{
+    gen_value(g, v, [this](Var a) { return anon_ref_id(a); });
 }
 
 /* The order of an object's property value slots: its own propdefs, then
@@ -1555,6 +1569,15 @@ FlatFileDatabase::json_encode_value(Var v)
     JsonWriter g;
 
     json_gen_value(g, v);
+    return g.text();
+}
+
+std::string
+FlatFileDatabase::json_encode_value(Var v, const AnonResolver& anon)
+{
+    JsonWriter g;
+
+    gen_value(g, v, anon);
     return g.text();
 }
 
