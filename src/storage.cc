@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <mutex>
+#include <pthread.h>
 
 #include "config.h"
 #include "list.h"
@@ -25,6 +26,7 @@
 #include "server.h"
 #include "storage.h"
 #include "structures.h"
+#include "utf8.h"
 #include "utils.h"
 
 static inline int
@@ -101,6 +103,84 @@ str_alloc(int len)
 
     r[len] = '\0';
     return r;
+}
+
+Str
+str_seal(char *buffer)
+{
+    int len = (int) (((var_metadata *) buffer) - 1)->size;
+    int chars;
+
+    if (utf8_validate(buffer, len, &chars))
+	return str_seal_valid(buffer, chars);
+
+    /* not UTF-8: every byte is the character with that code */
+    std::string text = utf8_from_latin1(buffer, len);
+    char *r = str_alloc(text.size());
+
+    memcpy(r, text.data(), text.size());
+    myfree(buffer, M_STRING);
+    return str_seal_valid(r, len);
+}
+
+/* Where the last index into a string that is not ASCII ended up.  Code
+ * that walks such a string by index asks for neighbouring characters, and
+ * continues from here instead of counting from the start each time.
+ *
+ * Only the main thread uses it; background threads count from the start
+ * or the end.  A string can be freed on any thread, though, and then
+ * must not be found here when its memory is reused, so the pointer is
+ * atomic.
+ */
+static std::atomic<const char *> last_offset_p(nullptr);
+static int last_offset_index, last_offset_offset;
+static const pthread_t main_thread = pthread_self();
+
+int
+str_offset_slow(Str s, int n)
+{
+    int index = 0, offset = 0;
+    int chars = s.chars(), bytes = s.bytes();
+    bool cached = pthread_equal(pthread_self(), main_thread);
+
+    if (n >= chars)
+	return bytes;
+    /* start from the nearest known place: the start, the end or the
+     * last answer
+     */
+    if (chars - n < n) {
+	index = chars;
+	offset = bytes;
+    }
+    if (cached && last_offset_p.load(std::memory_order_relaxed) == s.p
+	&& abs(n - last_offset_index) < abs(n - index)) {
+	index = last_offset_index;
+	offset = last_offset_offset;
+    }
+    if (n >= index)
+	offset += utf8_offset(s.p + offset, bytes - offset, n - index);
+    else
+	for (; index > n; index--)
+	    do
+		offset--;
+	    while (!utf8_is_start(s.p[offset]));
+    if (cached) {
+	last_offset_index = n;
+	last_offset_offset = offset;
+	last_offset_p.store(s.p, std::memory_order_relaxed);
+    }
+    return offset;
+}
+
+void
+str_destroy(Str s)
+{
+    const char *p = s.p;
+
+    if (last_offset_p.load(std::memory_order_relaxed) == p)
+	last_offset_p.compare_exchange_strong(p, nullptr,
+					      std::memory_order_relaxed);
+    myfree((void *) s.p, M_STRING);
 }
 
 Str

@@ -17,6 +17,7 @@
 #include "map.h"
 #include "dependencies/pcrs.h"
 #include "dependencies/xtrapbits.h"
+#include "utf8.h"
 
 template<>
 struct std::hash<cache_type>
@@ -38,6 +39,12 @@ public:
 
 static pthread_mutex_t cache_mutex;
 typedef std::pair<const char*, unsigned char> cache_type;
+
+#ifdef PCRE2_MATCH_INVALID_UTF
+#define MOO_PCRE2_MATCH_INVALID_UTF PCRE2_MATCH_INVALID_UTF
+#else
+#define MOO_PCRE2_MATCH_INVALID_UTF 0
+#endif
 static std::unordered_map<cache_type, pcre_cache_entry*, std::hash<cache_type>, CacheEqual> pcre_pattern_cache;
 
 /* Global match context with security limits to prevent ReDoS attacks */
@@ -104,7 +111,14 @@ get_pcre(const char *string, unsigned char options)
         /* Refcount starts at 1 for the caller */
         entry->refcount = 1;
 
-        entry->re = pcre2_compile((PCRE2_SPTR)string, PCRE2_ZERO_TERMINATED, options, &errorcode, &error_offset, nullptr);
+        /* Strings are UTF-8: patterns match characters, and \w, \d, \b
+         * and the POSIX classes know the characters outside ASCII.  Text
+         * from elsewhere (SQLite's REGEXP) may not be valid UTF-8; that
+         * only fails to match.
+         */
+        entry->re = pcre2_compile((PCRE2_SPTR)string, PCRE2_ZERO_TERMINATED,
+                                  options | PCRE2_UTF | PCRE2_UCP | MOO_PCRE2_MATCH_INVALID_UTF,
+                                  &errorcode, &error_offset, nullptr);
         if (entry->re == nullptr) {
             PCRE2_UCHAR error_buffer[256];
             pcre2_get_error_message(errorcode, error_buffer, sizeof(error_buffer));
@@ -190,6 +204,7 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
     int offset = 0, rc = 0, i = 0;
     uint32_t named_substrings;
     int subject_length = arglist.v.list[1].v.str.bytes();
+    CharPositions pos_of(arglist.v.list[1].v.str);
     unsigned int loops = 0;
 
     /* Check for the existence of the pcre_match_max_iterations server option to determine
@@ -259,17 +274,17 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
                     /* Determine which result number corresponds to the named capture group */
                     int n = (tabptr[0] << 8) | tabptr[1];
                     /* Create a list of indices for the substring */
-                    Var pos = result_indices(ovector, n);
+                    Var pos = result_indices(ovector, n, pos_of);
                     Var result = new_map();
-                    int substring_size = ovector[2 * n + 1] - ovector[2 * n];
+                    bool unset = ovector[2 * n] == PCRE2_UNSET;
                     result = mapinsert(result, var_ref(position), pos);
 
-                    /* Extract the substring itself */
-                    char *substring = str_alloc(substring_size);
-                    snprintf(substring, substring_size + 1, "%.*s", substring_size, subject + ovector[2 * n]);
+                    /* Extract the substring itself (which may hold a NUL) */
                     Var substring_var;
                     substring_var.type = TYPE_STR;
-                    substring_var.v.str = str_seal(substring);
+                    substring_var.v.str = unset ? str_dup("")
+                        : str_new(subject + ovector[2 * n],
+                                  ovector[2 * n + 1] - ovector[2 * n]);
                     result = mapinsert(result, var_ref(match), substring_var);
 
                     named_groups = mapinsert(named_groups, str_dup_to_var((const char*)(tabptr + 2)), result);
@@ -292,11 +307,14 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
                     continue;
                 }
 
-                Var pos = result_indices(ovector, i);
+                Var pos = result_indices(ovector, i, pos_of);
 
                 Var result = new_map();
+                Var substring_var;
+                substring_var.type = TYPE_STR;
+                substring_var.v.str = str_new((const char *) substring_buffer, substring_length);
                 result = mapinsert(result, var_ref(position), pos);
-                result = mapinsert(result, var_ref(match), str_dup_to_var((const char*)substring_buffer));
+                result = mapinsert(result, var_ref(match), substring_var);
                 pcre2_substring_free(substring_buffer);
 
                 /* Convert the numbered group to a string. */
@@ -353,15 +371,43 @@ static void delete_cache_entry(const char *pattern, unsigned char options)
     pthread_mutex_unlock(&cache_mutex);
 }
 
-/* Create a two element list with the substring indices. */
-static Var result_indices(PCRE2_SIZE ovector[], int n)
+/* Turns byte offsets into a subject into character positions.  The
+ * offsets asked for mostly increase, so it counts on from the last one.
+ */
+CharPositions::CharPositions(Str s) : subject(s.data()), ascii(s.is_ascii())
+{
+}
+
+int
+CharPositions::at(PCRE2_SIZE offset)
+{
+    if (ascii)
+        return (int) offset;
+    if (offset < byte) {
+        byte = 0;
+        chars = 0;
+    }
+    chars += utf8_count(subject + byte, (int) (offset - byte));
+    byte = offset;
+    return chars;
+}
+
+/* Create a two element list with the substring's first and last
+ * character positions; {0, -1} for a group that took no part.
+ */
+static Var result_indices(PCRE2_SIZE ovector[], int n, CharPositions& pos_of)
 {
     Var pos = new_list(2);
     pos.v.list[1].type = TYPE_INT;
     pos.v.list[2].type = TYPE_INT;
 
-    pos.v.list[2].v.num = (int)ovector[2 * n + 1];
-    pos.v.list[1].v.num = (int)ovector[2 * n] + 1;
+    if (ovector[2 * n] == PCRE2_UNSET) {
+        pos.v.list[1].v.num = 0;
+        pos.v.list[2].v.num = -1;
+    } else {
+        pos.v.list[1].v.num = pos_of.at(ovector[2 * n]) + 1;
+        pos.v.list[2].v.num = pos_of.at(ovector[2 * n + 1]);
+    }
     return pos;
 }
 
@@ -394,18 +440,36 @@ bf_pcre_replace(Var arglist, Byte next, void *vdata, Objid progr)
     pcrs_free_job(job);
     if (err >= 0)
     {
-        /* Sanitize the result so people don't introduce 'dangerous' characters into the database */
-        char *p = result;
-        while (*p)
-        {
-            if (!isprint(*p))
-                *p = ' ';
-            p++;
+        /* Sanitize the result so people don't introduce 'dangerous'
+         * characters into the database: control characters become
+         * spaces.  A replacement can put in single bytes (\xHH) that
+         * are not UTF-8; each of those is taken as the character with
+         * that code, leaving the rest of the result as it is.
+         */
+        std::string text;
+        text.reserve(length);
+        for (size_t i = 0; i < length; ) {
+            unsigned char c = result[i];
+            int n = utf8_char_bytes(c), chars;
+
+            if (c < 0x80) {
+                text.push_back(isprint(c) ? (char) c : ' ');
+                i++;
+            } else if (i + n <= length
+                       && utf8_validate(result + i, n, &chars) && chars == 1) {
+                text.append(result + i, n);
+                i += n;
+            } else {
+                char buf[4];
+
+                text.append(buf, utf8_encode(c, buf));
+                i++;
+            }
         }
 
         Var ret;
         ret.type = TYPE_STR;
-        ret.v.str = str_dup(result);
+        ret.v.str = str_new(text);
 
         free_var(arglist);
         free(result);

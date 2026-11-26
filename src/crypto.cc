@@ -202,8 +202,7 @@ c_text_or_empty(Str s)
             *hex++ = digits[result[i] >> 4];                    \
             *hex++ = digits[result[i] & 0xF];                   \
         }                                       \
-        *hex = 0;                                   \
-        return str_seal(answer);                    \
+        return str_seal_valid(answer, size * (binary ? 3 : 2)); \
     }
 
 DEF_HASH(md5, 16)
@@ -232,8 +231,7 @@ DEF_HASH(ripemd160, 20)
             *hex++ = digits[result[i] >> 4];                                \
             *hex++ = digits[result[i] & 0xF];                               \
         }                                                   \
-        *hex = 0;                                               \
-        return str_seal(answer);                                \
+        return str_seal_valid(answer, size * (binary ? 3 : 2)); \
     }
 
 DEF_HMAC(hmac_sha1, 20)

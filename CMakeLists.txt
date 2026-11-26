@@ -263,6 +263,7 @@ set(src_CXXSRCS
     src/timers.cc
     src/unparse.cc
     src/utils.cc
+    src/utf8.cc
     src/verbs.cc
     src/version.cc
     src/sqlite.cc

@@ -23,7 +23,19 @@ typedef std::pair<const char*, unsigned char> cache_type;
 
 static void free_entry(pcre_cache_entry *);
 static void delete_cache_entry(const char *pattern, unsigned char options);
-static Var result_indices(PCRE2_SIZE ovector[], int n);
+/* Character positions of byte offsets into a subject (see pcre_moo.cc). */
+struct CharPositions {
+    CharPositions(Str subject);
+    int at(PCRE2_SIZE offset);
+
+private:
+    const char *subject;
+    bool ascii;
+    PCRE2_SIZE byte = 0;
+    int chars = 0;
+};
+
+static Var result_indices(PCRE2_SIZE ovector[], int n, CharPositions& pos_of);
 extern void pcre_shutdown(void);
 
 #ifdef SQLITE3_FOUND

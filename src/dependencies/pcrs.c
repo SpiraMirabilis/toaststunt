@@ -600,6 +600,8 @@ pcrs_job *pcrs_compile(const char *pattern, const char *substitute, const char *
     * Evaluate the options
     */
    newjob->options = pcrs_parse_perl_options(options, &flags);
+   /* (MOO) subjects are UTF-8: match characters, not bytes */
+   newjob->options |= PCREn(UTF) | PCREn(UCP);
    newjob->flags = flags;
 
 
@@ -831,7 +833,13 @@ int pcrs_execute(pcrs_job *job, const char *subject, size_t subject_length, char
       /* Don't loop on empty matches */
       if (offsets[1] == offset)
          if ((size_t)offset < subject_length)
-            offset++;
+         {
+            /* (MOO) to the next character, not into the middle of one */
+            do
+               offset++;
+            while ((size_t)offset < subject_length
+                   && ((unsigned char)subject[offset] & 0xC0) == 0x80);
+         }
          else
             break;
       /* Go find the next one */

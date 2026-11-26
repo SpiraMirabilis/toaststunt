@@ -16,9 +16,9 @@
  *****************************************************************************/
 
 #include <assert.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <algorithm> // std::sort
-#include "dependencies/strnatcmp.c" // natural sorting
 #include <mutex>
 #include <vector>
 
@@ -39,6 +39,7 @@
 #include "storage.h"
 #include "structures.h"
 #include "unparse.h"
+#include "utf8.h"
 #include "utils.h"
 #include "server.h"
 #include "background.h"   // Threads
@@ -594,30 +595,25 @@ list_sizeof(Var *list, int depth)
 Var
 strrangeset(Var base, int from, int to, Var value)
 {
-    /* base and value are free'd */
-    int index, offset = 0;
-    int val_len = value.v.str.bytes();
-    int base_len = base.v.str.bytes();
-    int lenleft = (from > 1) ? from - 1 : 0;
-    int lenmiddle = val_len;
-    int lenright = (base_len > to) ? base_len - to : 0;
-    int newsize = lenleft + lenmiddle + lenright;
+    /* base and value are free'd; `from' and `to' count characters */
+    Str bs = base.v.str, vs = value.v.str;
+    int chars = bs.chars();
+    int left_chars = (from > 1) ? from - 1 : 0;
+    int right_chars = (chars > to) ? chars - to : 0;
+    int left = str_offset(bs, left_chars);
+    int right_at = str_offset(bs, chars - right_chars);
+    int right = bs.bytes() - right_at;
+    int middle = vs.bytes();
 
     Var ans;
     char *s;
-    const char *b = base.v.str.data(), *v = value.v.str.data();
 
     ans.type = TYPE_STR;
-    s = str_alloc(newsize);
-
-    for (index = 0; index < lenleft; index++)
-        s[offset++] = b[index];
-    for (index = 0; index < lenmiddle; index++)
-        s[offset++] = v[index];
-    for (index = 0; index < lenright; index++)
-        s[offset++] = b[index + to];
-    s[offset] = '\0';
-    ans.v.str = str_seal(s);
+    s = str_alloc(left + middle + right);
+    memcpy(s, bs.data(), left);
+    memcpy(s + left, vs.data(), middle);
+    memcpy(s + left + middle, bs.data() + right_at, right);
+    ans.v.str = str_seal_valid(s, left_chars + vs.chars() + right_chars);
     free_var(base);
     free_var(value);
     return ans;
@@ -626,19 +622,19 @@ strrangeset(Var base, int from, int to, Var value)
 Var
 substr(Var str, int lower, int upper)
 {
+    /* `lower' and `upper' count characters */
     Var r;
 
     r.type = TYPE_STR;
     if (lower > upper)
         r.v.str = str_dup("");
     else {
-        int loop, index = 0;
-        char *s = str_alloc(upper - lower + 1);
+	int from = str_offset(str.v.str, lower - 1);
+	int to = str_offset(str.v.str, upper);
+	char *s = str_alloc(to - from);
 
-        for (loop = lower - 1; loop < upper; loop++)
-            s[index++] = str.v.str.data()[loop];
-        s[index] = '\0';
-        r.v.str = str_seal(s);
+	memcpy(s, str.v.str.data() + from, to - from);
+	r.v.str = str_seal_valid(s, upper - lower + 1);
     }
     free_var(str);
     return r;
@@ -649,11 +645,13 @@ strget(Var str, int i)
 {
     Var r;
     char *s;
+    int from = str_offset(str.v.str, i - 1);
+    int n = utf8_char_bytes(str.v.str.data()[from]);
 
     r.type = TYPE_STR;
-    s = str_alloc(1);
-    s[0] = str.v.str.data()[i - 1];
-    r.v.str = str_seal(s);
+    s = str_alloc(n);
+    memcpy(s, str.v.str.data() + from, n);
+    r.v.str = str_seal_valid(s, 1);
     return r;
 }
 
@@ -688,7 +686,7 @@ bf_length(Var arglist, Byte next, void *vdata, Objid progr)
             break;
         case TYPE_STR:
             r.type = TYPE_INT;
-            r.v.num = arglist.v.list[1].v.str.bytes();
+	r.v.num = arglist.v.list[1].v.str.chars();
             break;
         default:
             free_var(arglist);
@@ -845,33 +843,47 @@ bf_explode(Var arglist, Byte next, void *vdata, Objid progr)
 {
     const int nargs = arglist.v.list[0].v.num;
     const bool adjacent_delim = (nargs > 2 && is_true(arglist.v.list[3]));
-    const char delim = (nargs > 1 && arglist.v.list[2].v.str.bytes() > 0) ? arglist.v.list[2].v.str.data()[0] : ' ';
+    /* the delimiter is the first character of the argument, which may
+     * take more than one byte; UTF-8 being what it is, its bytes cannot
+     * be found in the middle of another character
+     */
+    StrView delim(" ", 1);
+    if (nargs > 1 && arglist.v.list[2].v.str.bytes() > 0)
+        delim = StrView(arglist.v.list[2].v.str.data(),
+                        utf8_char_bytes(arglist.v.list[2].v.str.data()[0]));
     const char *p = arglist.v.list[1].v.str.data();
     const char *end = p + arglist.v.list[1].v.str.bytes();
+    auto find = [&](const char *from) {
+        return (const char *) memmem(from, end - from, delim.p, delim.len);
+    };
+    auto at_delim = [&](const char *at) {
+        return end - at >= delim.len && !memcmp(at, delim.p, delim.len);
+    };
     Var ret = new_list(0), piece;
 
     piece.type = TYPE_STR;
     if (adjacent_delim) {
         /* every delimiter ends a piece, so empty pieces are kept */
         while (true) {
-            const char *q = (const char *) memchr(p, delim, end - p);
+            const char *q = find(p);
 
             piece.v.str = str_new(p, (q ? q : end) - p);
             ret = listappend(ret, piece);
             if (!q)
                 break;
-            p = q + 1;
+            p = q + delim.len;
         }
     } else {
         /* runs of delimiters separate the pieces, which are never empty */
         while (p < end) {
-            while (p < end && *p == delim)
-                p++;
+            while (at_delim(p))
+                p += delim.len;
             if (p == end)
                 break;
-            const char *q = p;
-            while (q < end && *q != delim)
-                q++;
+            const char *q = find(p);
+
+            if (!q)
+                q = end;
             piece.v.str = str_new(p, q - p);
             ret = listappend(ret, piece);
             p = q;
@@ -894,16 +906,24 @@ bf_reverse(Var arglist, Byte next, void *vdata, Objid progr)
             ret.v.list[y] = var_ref(arglist.v.list[1].v.list[x]);
         }
     } else if (arglist.v.list[1].type == TYPE_STR) {
-        size_t len = arglist.v.list[1].v.str.bytes();
-        if (len <= 1) {
+        Str old = arglist.v.list[1].v.str;
+        size_t len = old.bytes();
+        if (old.chars() <= 1) {
             ret = var_ref(arglist.v.list[1]);
         } else {
+            /* the characters in reverse order, each one's bytes as they
+             * were */
             char *new_str = str_alloc(len);
-            const char *old_str = arglist.v.list[1].v.str.data();
-            for (size_t x = 0, y = len - 1; x < len; x++, y--)
-                new_str[x] = old_str[y];
+            const char *old_str = old.data();
+            for (size_t x = 0, y = len; x < len; ) {
+                size_t n = utf8_char_bytes(old_str[x]);
+
+                y -= n;
+                memcpy(new_str + y, old_str + x, n);
+                x += n;
+            }
             ret.type = TYPE_STR;
-            ret.v.str = str_seal(new_str);
+            ret.v.str = str_seal_valid(new_str, old.chars());
         }
     } else {
         ret.type = TYPE_ERR;
@@ -974,7 +994,7 @@ bf_slice(Var arglist, Byte next, void *vdata, Objid progr)
                     ret = listappend(ret, var_ref(default_map_value));
             }
         } else if (index.type == TYPE_INT) {
-            if (index.v.num > (element.type == TYPE_STR ? element.v.str.bytes() : element.v.list[0].v.num)) {
+            if (index.v.num > (element.type == TYPE_STR ? element.v.str.chars() : element.v.list[0].v.num)) {
                 free_var(arglist);
                 free_var(ret);
                 return make_error_pack(E_RANGE);
@@ -984,7 +1004,7 @@ bf_slice(Var arglist, Byte next, void *vdata, Objid progr)
         } else if (index.type == TYPE_LIST) {
             Var tmp = new_list(0);
             for (int y = 1; y <= index.v.list[0].v.num; y++) {
-                if (index.v.list[y].v.num > (element.type == TYPE_STR ? element.v.str.bytes() : element.v.list[0].v.num)) {
+                if (index.v.list[y].v.num > (element.type == TYPE_STR ? element.v.str.chars() : element.v.list[0].v.num)) {
                     free_var(arglist);
                     free_var(ret);
                     free_var(tmp);
@@ -998,6 +1018,108 @@ bf_slice(Var arglist, Byte next, void *vdata, Objid progr)
     }
     free_var(arglist);
     return make_var_pack(ret);
+}
+
+/* Natural order, ignoring case, as strnatcasecmp() (dependencies/
+ * strnatcmp.c) had it for sort(): white space is skipped, runs of digits
+ * compare by value (or digit by digit after a leading zero), and other
+ * characters by their codes, ASCII letters upper-cased and other
+ * characters case-folded.  It works on the whole string, NULs included.
+ */
+static inline bool
+nat_digit(StrView s, int i)
+{
+    return i < s.len && isdigit((unsigned char) s.p[i]);
+}
+
+static inline bool
+nat_space(StrView s, int i)
+{
+    return i < s.len && isspace((unsigned char) s.p[i]);
+}
+
+/* Two right-aligned numbers: the longer one wins; otherwise the first
+ * digit that differs. */
+static int
+nat_compare_right(StrView a, int i, StrView b, int j)
+{
+    int bias = 0;
+
+    for (;; i++, j++) {
+        bool da = nat_digit(a, i), db = nat_digit(b, j);
+
+        if (!da && !db)
+            return bias;
+        if (!da)
+            return -1;
+        if (!db)
+            return +1;
+        if (!bias && a.p[i] != b.p[j])
+            bias = a.p[i] < b.p[j] ? -1 : +1;
+    }
+}
+
+/* Two left-aligned numbers (fractions): the first digit that differs. */
+static int
+nat_compare_left(StrView a, int i, StrView b, int j)
+{
+    for (;; i++, j++) {
+        bool da = nat_digit(a, i), db = nat_digit(b, j);
+
+        if (!da && !db)
+            return 0;
+        if (!da)
+            return -1;
+        if (!db)
+            return +1;
+        if (a.p[i] != b.p[j])
+            return a.p[i] < b.p[j] ? -1 : +1;
+    }
+}
+
+static inline unsigned
+nat_char(StrView s, int i, int *len)
+{
+    unsigned char c = s.p[i];
+
+    if (c < 0x80) {
+        *len = 1;
+        return toupper(c);
+    }
+    return unicode_fold(utf8_decode(s.p + i, len));
+}
+
+static int
+natural_casecmp(StrView a, StrView b)
+{
+    int ai = 0, bi = 0;
+
+    while (true) {
+        while (nat_space(a, ai))
+            ai++;
+        while (nat_space(b, bi))
+            bi++;
+
+        if (nat_digit(a, ai) && nat_digit(b, bi)) {
+            int r = (a.p[ai] == '0' || b.p[bi] == '0')
+                ? nat_compare_left(a, ai, b, bi)
+                : nat_compare_right(a, ai, b, bi);
+
+            if (r)
+                return r;
+        }
+
+        if (ai >= a.len || bi >= b.len)
+            return (ai < a.len) - (bi < b.len);
+
+        int m, n;
+        unsigned ca = nat_char(a, ai, &m), cb = nat_char(b, bi, &n);
+
+        if (ca != cb)
+            return ca < cb ? -1 : +1;
+        ai += m;
+        bi += n;
+    }
 }
 
 /* Sorts various MOO types using std::sort.
@@ -1053,7 +1175,7 @@ void sort_callback(Var arglist, Var *ret, void *extra_data)
                 case TYPE_ERR:
                     return ((int) lhs.v.err) < ((int) rhs.v.err);
                 case TYPE_STR:
-                    return (m_Natural ? strnatcasecmp(lhs.v.str.c_trunc(), rhs.v.str.c_trunc()) : str_casecmp(lhs.v.str, rhs.v.str)) < 0;
+                    return (m_Natural ? natural_casecmp(lhs.v.str, rhs.v.str) : str_casecmp(lhs.v.str, rhs.v.str)) < 0;
                 default:
                     errlog("Unknown type in sort compare: %d\n", rhs.type);
                     return 0;
@@ -1168,6 +1290,22 @@ bf_strtr(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static package
+bf_ord(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* (string) */
+    Str s = arglist.v.list[1].v.str;
+    Var r;
+    int n;
+
+    if (s.bytes() == 0) {
+	free_var(arglist);
+	return make_error_pack(E_INVARG);
+    }
+    r = Var::new_int(utf8_decode(s.data(), &n));
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
+static package
 bf_index(Var arglist, Byte next, void *vdata, Objid progr)
 {   /* (source, what [, case-matters [, offset]]) */
     Var r;
@@ -1183,12 +1321,20 @@ bf_index(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_INVARG);
     }
     r.type = TYPE_INT;
-    if (offset > arglist.v.list[1].v.str.bytes())
-        r.v.num = 0;
-    else
-        r.v.num = strindex(StrView(arglist.v.list[1].v.str.data() + offset,
-                                   arglist.v.list[1].v.str.bytes() - offset),
-                           arglist.v.list[2].v.str, case_matters);
+    {
+        /* the offset counts characters */
+        Str source = arglist.v.list[1].v.str;
+
+        if (offset > source.chars())
+            r.v.num = 0;
+        else {
+            int from = str_offset(source, offset);
+
+            r.v.num = strindex(StrView(source.data() + from,
+                                       source.bytes() - from),
+                               arglist.v.list[2].v.str, case_matters);
+        }
+    }
 
     free_var(arglist);
     return make_var_pack(r);
@@ -1211,12 +1357,19 @@ bf_rindex(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_INVARG);
     }
     r.type = TYPE_INT;
-    if (-offset > arglist.v.list[1].v.str.bytes())
-        r.v.num = 0;
-    else
-        r.v.num = strrindex(StrView(arglist.v.list[1].v.str.data(),
-                                    arglist.v.list[1].v.str.bytes() + offset),
-                            arglist.v.list[2].v.str, case_matters);
+    {
+        /* the offset is negative: leave out that many characters at the
+         * end */
+        Str source = arglist.v.list[1].v.str;
+
+        if (-offset > source.chars())
+            r.v.num = 0;
+        else
+            r.v.num = strrindex(StrView(source.data(),
+                                        str_offset(source,
+                                                   source.chars() + offset)),
+                                arglist.v.list[2].v.str, case_matters);
+    }
 
     free_var(arglist);
     return make_var_pack(r);
@@ -1441,7 +1594,7 @@ check_subs_list(Var subs)
             || subs.v.list[3].v.list[0].v.num != 9
             || subs.v.list[4].type != TYPE_STR)
         return 1;
-    subj_length = subs.v.list[4].v.str.bytes();
+    subj_length = subs.v.list[4].v.str.chars();
     if (invalid_pair(subs.v.list[1].v.num, subs.v.list[2].v.num,
                      subj_length))
         return 1;
@@ -1504,8 +1657,13 @@ bf_substitute(Var arglist, Byte next, void *vdata, Objid progr)
                     p = make_error_pack(E_INVARG);
                     goto oops;
                 }
-                while (start <= end)
-                    stream_add_char(s, subject[start++]);
+		if (start <= end) {
+		    /* the positions count characters */
+		    int from = str_offset(subs.v.list[4].v.str, start);
+		    int to = str_offset(subs.v.list[4].v.str, end + 1);
+
+		    stream_add_bytes(s, subject + from, to - from);
+		}
             }
         }
         ans.type = TYPE_STR;
@@ -1661,23 +1819,58 @@ bf_encode_binary(Var arglist, Byte next, void *vdata, Objid progr)
     return p;
 }
 
+/* Adds the characters V stands for to S, the way chr() takes them: an INT
+ * is the character with that code, a STR stands for itself, and a LIST
+ * for its elements in turn.  Returns E_NONE, or what is wrong.
+ */
+static enum error
+encode_chars(Stream *s, Var v)
+{
+    char buf[4];
+
+    switch (v.type) {
+        case TYPE_INT:
+            if (v.v.num < 0 || v.v.num > 0x10FFFF
+                || !utf8_is_scalar((unsigned) v.v.num))
+                return E_INVARG;
+            stream_add_bytes(s, buf, utf8_encode((unsigned) v.v.num, buf));
+            break;
+        case TYPE_STR:
+            stream_add_str(s, v.v.str);
+            break;
+        case TYPE_LIST:
+            for (int i = 1; i <= v.v.list[0].v.num; i++) {
+                enum error e = encode_chars(s, v.v.list[i]);
+
+                if (e != E_NONE)
+                    return e;
+            }
+            break;
+        default:
+            return E_TYPE;
+    }
+
+    return E_NONE;
+}
+
 static package
 bf_chr(Var arglist, Byte next, void *vdata, Objid progr)
-{
+{   /* (code | string | list, ...): the characters with those codes */
     Var r;
     package p;
     Stream *s = new_stream(100);
 
     TRY_STREAM;
     try {
-        int encoded = (!db->is_wizard(progr) ? encode_binary(s, arglist, 32, 254) : encode_binary(s, arglist, 0, 255));
-        if (encoded) {
+        enum error e = encode_chars(s, arglist);
+
+        if (e == E_NONE) {
             r.type = TYPE_STR;
             r.v.str = str_from_stream(s);
             p = make_var_pack(r);
         }
         else
-            p = make_error_pack(E_INVARG);
+            p = make_error_pack(e);
     }
     catch (stream_too_big& exception) {
         p = make_space_pack();
@@ -1839,6 +2032,7 @@ register_list(void)
                       TYPE_STR, TYPE_ANY);
     register_function("encode_binary", 0, -1, bf_encode_binary);
     register_function("chr", 0, -1, bf_chr);
+    register_function("ord", 1, 1, bf_ord, TYPE_STR);
     /* list */
     register_function("length", 1, 1, bf_length, TYPE_ANY);
     register_function("setadd", 2, 2, bf_setadd, TYPE_LIST, TYPE_ANY);

@@ -20,6 +20,8 @@ bf_spellcheck(Var arglist, Byte next, void *vdata, Objid progr) {
     {
         spell_config = new_aspell_config();
         aspell_config_replace(spell_config, "lang", "en_US");
+        /* MOO strings are UTF-8, and so are the suggestions then */
+        aspell_config_replace(spell_config, "encoding", "utf-8");
     }
     static AspellCanHaveError *possible_err;
     if (!possible_err)

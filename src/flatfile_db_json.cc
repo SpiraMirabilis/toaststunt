@@ -84,6 +84,7 @@
 #include "streams.h"
 #include "str_intern.h"
 #include "unparse.h"
+#include "utf8.h"
 #include "utils.h"
 #include "version.h"
 #include "waif.h"
@@ -1377,6 +1378,21 @@ FlatFileDatabase::json_read_object(const JNode& rec, Object *o, bool anonymous,
 /* Places property values by (definer, name) once the hierarchy is known.
  * Returns false (after logging) if they do not match the object's slots.
  */
+/* What property names are matched by while loading: the name with case
+ * folded, as property lookup ignores case.  A stored name that is not
+ * UTF-8 is converted the way `str_new()' converts it.
+ */
+static std::string
+property_name_key(StrView name)
+{
+    if (!utf8_validate(name.p, name.len, 0)) {
+	std::string converted = utf8_from_latin1(name.p, name.len);
+
+	return utf8_fold(converted.data(), converted.size());
+    }
+    return utf8_fold(name.p, name.len);
+}
+
 bool
 FlatFileDatabase::json_place_propvals(Object *o,
 				      std::vector<PendingPropval>& pending,
@@ -1392,10 +1408,8 @@ FlatFileDatabase::json_place_propvals(Object *o,
      */
     priv_property_layout(o, layout);
     for (size_t i = 0; i < layout.size(); i++) {
-	std::string name(layout[i].first->propdefs.l[layout[i].second].name.data(),
-			     layout[i].first->propdefs.l[layout[i].second].name.bytes());
-	for (size_t k = 0; k < name.size(); k++)
-	    name[k] = tolower((unsigned char) name[k]);
+	std::string name =
+	    property_name_key(layout[i].first->propdefs.l[layout[i].second].name);
 	slot_of[std::make_pair(layout[i].first, name)] = i;
     }
 
@@ -1411,9 +1425,7 @@ FlatFileDatabase::json_place_propvals(Object *o,
 
     for (size_t i = begin; i < end; i++) {
 	PendingPropval& p = pending[i];
-	std::string name = p.name;
-	for (size_t k = 0; k < name.size(); k++)
-	    name[k] = tolower((unsigned char) name[k]);
+	std::string name = property_name_key(p.name);
 
 	Object *definer = (p.definer >= 0 && p.definer < max_objects)
 			  ? objects[p.definer] : 0;

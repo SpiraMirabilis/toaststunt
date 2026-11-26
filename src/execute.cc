@@ -1235,13 +1235,13 @@ do_test:
                     } else if ((list.type == TYPE_LIST
                                 && (index.v.num < 1 || index.v.num > list.v.list[0].v.num /* size */))
                                || (list.type == TYPE_STR
-                                   && (index.v.num < 1 || index.v.num > (int) list.v.str.bytes()))) {
+		       && (index.v.num < 1 || index.v.num > list.v.str.chars()))) {
                         free_var(value);
                         free_var(index);
                         free_var(list);
                         PUSH_ERROR(E_RANGE);
                     } else if (list.type == TYPE_STR
-                               && value.v.str.bytes() != 1) {
+			   && value.v.str.chars() != 1) {
                         free_var(value);
                         free_var(index);
                         free_var(list);
@@ -1263,15 +1263,8 @@ do_test:
                             PUSH_ERROR_UNLESS_QUOTA(E_QUOTA);
                         }
                     } else {    /* TYPE_STR */
-                        int len = list.v.str.bytes();
-                        char *tmp_str = str_alloc(len);
-
-                        memcpy(tmp_str, list.v.str.data(), len);
-                        free_str(list.v.str);
-                        tmp_str[index.v.num - 1] = value.v.str.data()[0];
-                        list.v.str = str_seal(tmp_str);
-                        free_var(value);
-                        PUSH(list);
+		    /* replace one character by one character */
+		    PUSH(strrangeset(list, index.v.num, index.v.num, value));
                     }
             }
             break;
@@ -1499,7 +1492,7 @@ finish_comparison:
                         memcpy(str, lhs.v.str.data(), llen);
                         memcpy(str + llen, rhs.v.str.data(), flen - llen);
                         ans.type = TYPE_STR;
-                        ans.v.str = str_seal(str);
+			ans.v.str = str_seal_valid(str, lhs.v.str.chars() + rhs.v.str.chars());
                     }
                 } else if (lhs.type == TYPE_LIST) {
                     if (rhs.type == TYPE_LIST) {
@@ -1670,7 +1663,7 @@ finish_comparison:
                         }
                     } else {    /* list.type == TYPE_STR */
                         if (index.v.num <= 0
-                                || index.v.num > (int) list.v.str.bytes()) {
+			|| index.v.num > list.v.str.chars()) {
                             free_var(index);
                             free_var(list);
                             PUSH_ERROR(E_RANGE);
@@ -1825,7 +1818,7 @@ finish_comparison:
                         free_var(iterfrom);
                     }
                 } else {
-                    int len = (base.type == TYPE_STR ? base.v.str.bytes()
+		    int len = (base.type == TYPE_STR ? base.v.str.chars()
                                : base.v.list[0].v.num);
                     if (from.v.num <= to.v.num
                             && (from.v.num <= 0 || from.v.num > len
@@ -2162,13 +2155,14 @@ finish_comparison:
                     err = E_TYPE;
                 else if (obj.type == TYPE_WAIF) {
                     int len = verb.v.str.bytes();
+                    int chars = verb.v.str.chars();
                     char *str = str_alloc(len + 1);
 
                     _class = obj.v.waif->_class;
                     str[0] = WAIF_VERB_PREFIX;
                     memcpy(str + 1, verb.v.str.data(), len);
                     free_str(verb.v.str);
-                    verb.v.str = str_seal(str);
+                    verb.v.str = str_seal_valid(str, chars + 1);
                     STORE_STATE_VARIABLES();
                     err = call_verb2(_class, verb.v.str, obj, args, 0, DEFAULT_THREAD_MODE);
                     LOAD_STATE_VARIABLES();
@@ -2411,14 +2405,14 @@ else if (obj.type == TYPE_##t1) {           \
                             }
                         } else {    /* TYPE_STR */
                             Var res;
-                            if (from.v.num > base.v.str.bytes() + 1 || to.v.num < 0) {
+			    if (from.v.num > base.v.str.chars() + 1 || to.v.num < 0) {
                                 free_var(to);
                                 free_var(from);
                                 free_var(base);
                                 free_var(value);
                                 PUSH_ERROR(E_RANGE);
                             } else {
-                                Num len = base.v.str.bytes();
+                                Num len = base.v.str.chars();
                                 Num f = from.v.num < 1 ? 1 : from.v.num;
                                 Num t = to.v.num > len ? len : to.v.num;
                                 res = strrangeset(base, (int)f, (int)t, value);
@@ -2466,7 +2460,7 @@ else if (obj.type == TYPE_##t1) {           \
                         item = RUN_ACTIV.base_rt_stack[i];
                         if (item.type == TYPE_STR) {
                             v.type = TYPE_INT;
-                            v.v.num = item.v.str.bytes();
+			    v.v.num = item.v.str.chars();
                             PUSH(v);
                         } else if (item.type == TYPE_LIST) {
                             v.type = TYPE_INT;
@@ -2699,7 +2693,7 @@ else if (obj.type == TYPE_##t1) {           \
                             JUMP(lab);
                         } else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
                             int len = (BASE.type == TYPE_STR
-                                       ? BASE.v.str.bytes()
+				       ? BASE.v.str.chars()
                                        : BASE.v.list[0].v.num);
                             if (ITER.type == TYPE_NONE) {
                                 free_var(ITER);
@@ -2761,7 +2755,7 @@ else if (obj.type == TYPE_##t1) {           \
                             JUMP(lab);
                         } else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
                             int len = (BASE.type == TYPE_STR
-                                       ? BASE.v.str.bytes()
+				       ? BASE.v.str.chars()
                                        : BASE.v.list[0].v.num);
                             if (ITER.type == TYPE_NONE) {
                                 free_var(ITER);
