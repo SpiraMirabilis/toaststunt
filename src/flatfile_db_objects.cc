@@ -240,7 +240,8 @@ FlatFileDatabase::priv_new_object(Num new_objid, bool anonymous)
 
     o = objects[new_objid] = (Object *)mymalloc(sizeof(Object), mem_type);
     o->id = new_objid;
-    o->unloaded = false;
+    o->unloaded = o->referenced = false;
+    o->value_bytes = o->program_bytes = 0;
 
     o->waif_propdefs = nullptr;
 
@@ -255,7 +256,8 @@ FlatFileDatabase::priv_new_anonymous_object(void)
     ensure_new_object();
     o = objects[num_objects] = (AnonObject *)mymalloc(sizeof(AnonObject), M_ANON);
     o->id = NOTHING;
-    o->unloaded = false;
+    o->unloaded = o->referenced = false;
+    o->value_bytes = o->program_bytes = 0;
     num_objects++;
 
     o->waif_propdefs = nullptr;
