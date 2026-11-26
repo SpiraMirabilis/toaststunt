@@ -715,6 +715,9 @@ bf_generate_json(Var arglist, Byte next, void *vdata, Objid progr)
         }
     }
 
+    /* The third argument turned off the translation of "~0X" and "~1X"
+     * into JSON escapes.  Strings hold real characters now and "~XX" is
+     * always ordinary text, so it is accepted and changes nothing. */
     if (nargs >= 3) {
         cfg.disable_binary_escapes = is_true(arglist.v.list[3]);
     }
