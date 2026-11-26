@@ -6,22 +6,28 @@
  * the whole graph to a text file, it persists it to an SQLite database.
  *
  * Schema (see sqlite_db_codec.cc):
- *   meta(key, value)            schema/codec/db versions, last used objid,
- *                               users, next anonymous object number
+ *   meta(key, value)            schema/codec/db versions, server, last
+ *                               used objid, users, next anonymous object
+ *                               number
  *   runtime(id = 1, ...)        values pending finalization, the task queue
  *                               and active connections, as DbWriter text
  *   objects(id, ...)            one row per object; id < 0 is the
  *                               anonymous object number -id
  *   propdefs(object, idx, name)
  *   verbs(object, idx, ...)     with the (decompiled) source code
- *   propvals(object, definer, name, owner, perms, type, value)
+ *   propvals(object, definer, name, owner, perms, type, value, has_anon)
  *
  * Property values (and values in general) use a hybrid encoding: `type' is
  * the type code of the text format, and `value' holds an INTEGER (int, obj,
  * err, anonymous object number or -1 for an invalid one), a REAL (float), a
  * BLOB (string, byte-exact) or NULL (clear); lists and maps are a BLOB in
- * a compact binary format (or, if written by an older server, TEXT in the
- * tagged JSON of the JSONL format).
+ * a compact binary format.  `has_anon' is set if the value refers to an
+ * anonymous object by number.
+ *
+ * A database is always used in place.  If the output file is not the input
+ * file, the input is first copied to it; a text or JSONL input, or an
+ * SQLite database in an older format, is loaded in full and written out as
+ * a new database.
  *
  * Anonymous objects get a persistent number the first time a value written
  * to the database refers to them, and are stored like other objects.  Once
@@ -180,6 +186,7 @@ struct Batch {
 	Var value;
 	bool has_pre = false;		/* VALUE contains a waif, so it was */
 	std::string pre;		/* encoded on the main thread */
+	bool pre_has_anon = false;	/* and refers to an anonymous object */
     };
     struct Delete {
 	sqlite3_int64 rowid;
@@ -262,11 +269,12 @@ protected:
 private:
     /* Lifecycle, batches and the writer thread (sqlite_db.cc) */
     bool create_new_db(void);
+    bool copy_db(const char *from, const std::string& to);
     Batch *build_batch(bool full, bool audit);
     void snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
 			 unsigned parts, const std::set<int> *slots,
 			 const std::set<int> *verbs);
-    Var snapshot_value(Batch& b, Var v, std::string *pre);
+    Var snapshot_value(Batch& b, Var v, std::string *pre, bool *pre_anon);
     static bool contains_waif(Var v);
     void number_anons(Batch& b, Var v);
     bool finish_batch(Batch *b);
@@ -285,7 +293,8 @@ private:
 
     /* Schema, codec and loading (sqlite_db_codec.cc) */
     static bool create_schema(SqlConn& c);
-    bool check_schema(void);
+    bool check_schema(bool *old_format);
+    static const int schema_version;
     sqlite3_int64 meta_int(const char *key, sqlite3_int64 dflt);
     Var column_value(Stmt& s, int type_col);
     bool bin_get(const unsigned char *&p, const unsigned char *end, Var *out,
@@ -297,7 +306,7 @@ private:
     bool read_code(sqlite3_int64 rowid, int index, std::string *source);
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
-    static void bind_value(Stmt& s, int type_col, Var v, Batch& b);
+    static bool bind_value(Stmt& s, int type_col, Var v, Batch& b);
     static bool run_batch(SqlConn& c, Batch& b);
     sqlite3_int64 rowid_of(Object *o);
     bool anon_still_valid(Object *o);
