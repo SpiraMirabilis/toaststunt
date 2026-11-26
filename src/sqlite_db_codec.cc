@@ -826,6 +826,7 @@ SqliteDatabase::load_program(Object *o, int index, sqlite3_int64 rowid)
 	o->program_bytes += n;
 	cache_bytes += n;
 	cache_loads++;
+	note_load(o, n);
     }
     return true;
 }
@@ -977,9 +978,13 @@ SqliteDatabase::load_values(Object *o, bool skip_large)
 	    o->unloaded_values++;
 
     /* The values now hold the references. */
+    size_t before = o->value_bytes;
+
     release_pins(o);
     charge_values(o);
     cache_loads++;
+    if (o->id > NOTHING)
+	note_load(o, o->value_bytes > before ? o->value_bytes - before : 0);
 }
 
 void
@@ -1051,6 +1056,7 @@ SqliteDatabase::fault_value(Object *o, int slot)
     o->value_bytes += n;
     cache_bytes += n;
     cache_loads++;
+    note_load(o, n);
 }
 
 /* Brings what permanent object O is charged for its loaded values (or
@@ -1186,9 +1192,9 @@ SqliteDatabase::evict_value(Object *o, unsigned slot)
 }
 
 /* Unloads the large values of O that haven't been read since the last
- * call, or with ALL all of them.
+ * call, or with ALL all of them.  Returns whether it unloaded any.
  */
-void
+bool
 SqliteDatabase::evict_large(Object *o, bool all)
 {
     bool any = false, left = false;
@@ -1208,6 +1214,7 @@ SqliteDatabase::evict_large(Object *o, bool all)
     o->has_large = left;
     if (any)
 	cache_evictions++;
+    return any;
 }
 
 /* Whether what is loaded of object O is certain to be on disk. */
@@ -1218,7 +1225,8 @@ SqliteDatabase::evictable(Object *o)
 	   && !(in_flight && in_flight->work_parts.count(o));
 }
 
-void
+/* Returns whether it unloaded anything. */
+bool
 SqliteDatabase::evict_object(Object *o)
 {
     bool any = !o->unloaded && unload_propvals(o);
@@ -1235,6 +1243,50 @@ SqliteDatabase::evict_object(Object *o)
     charge_programs(o);
     if (any)
 	cache_evictions++;
+    return any;
+}
+
+/* Counts a load of BYTES into permanent object O towards the thrashing
+ * warning, if the memory limit unloaded something of O less than
+ * THRASH_SECONDS ago.
+ */
+void
+SqliteDatabase::note_load(Object *o, size_t bytes)
+{
+    if (o->evicted_at
+	&& (unsigned) time(0) - o->evicted_at < THRASH_SECONDS) {
+	cache_reloads++;
+	window_reloads++;
+	window_reload_bytes += bytes;
+    }
+}
+
+/* Every THRASH_SECONDS, warns (at most once an hour) if what was loaded
+ * again in that time soon after the limit unloaded it comes to a quarter
+ * of the limit or more: the limit is then below what the server keeps
+ * using, and it spends its time reading and recompiling the same values
+ * and programs.
+ */
+void
+SqliteDatabase::check_thrashing(time_t now)
+{
+    if (now - thrash_window_start < (time_t) THRASH_SECONDS)
+	return;
+    if (cache_limit && window_reload_bytes >= cache_limit / 4
+	&& (!last_thrash_warning || now - last_thrash_warning >= 3600)) {
+	oklog("SQLITE: the memory limit of %lu MB is below what is in use: "
+	      "in the last %ld seconds, %lu loads (%lu MB) were of values and "
+	      "programs it had unloaded less than %u seconds before; consider "
+	      "raising $server_options.sqlite_cache_mb\n",
+	      (unsigned long) (cache_limit >> 20),
+	      (long) (now - thrash_window_start),
+	      window_reloads, (unsigned long) (window_reload_bytes >> 20),
+	      THRASH_SECONDS);
+	last_thrash_warning = now;
+    }
+    thrash_window_start = now;
+    window_reloads = 0;
+    window_reload_bytes = 0;
 }
 
 /* Unloads what the cache limit (or the test mode) calls for.  Called
@@ -1243,9 +1295,13 @@ SqliteDatabase::evict_object(Object *o)
 void
 SqliteDatabase::evict(void)
 {
+    time_t now = time(0);
     bool over = cache_limit && cache_bytes > cache_limit;
     bool idle = cache_seconds
-		&& time(0) - last_idle_sweep >= (time_t) idle_interval;
+		&& now - last_idle_sweep >= (time_t) idle_interval;
+
+    if (cache_limit)
+	check_thrashing(now);
 
     if (!tracking || !conn.is_open()
 	|| (evict_mode == EVICT_BUDGET && !over && !idle))
@@ -1295,12 +1351,14 @@ SqliteDatabase::evict(void)
 
 	if (!o || !(o->value_bytes || o->program_bytes) || !evictable(o))
 	    continue;
-	if (o->has_large)
-	    evict_large(o, false);
+	bool any = o->has_large && evict_large(o, false);
+
 	if (o->referenced)
 	    o->referenced = false;
-	else
-	    evict_object(o);
+	else if (evict_object(o))
+	    any = true;
+	if (any)
+	    o->evicted_at = (unsigned) now;
     }
 }
 

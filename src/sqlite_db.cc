@@ -1519,6 +1519,11 @@ SqliteDatabase::set_cache_limit(int megabytes, int idle_seconds)
     if (limit && !cache_limit)
 	charge_everything();	/* changes weren't followed without one */
     cache_limit = limit;
+    /* A new limit gets a warning of its own. */
+    last_thrash_warning = 0;
+    thrash_window_start = time(0);
+    window_reloads = 0;
+    window_reload_bytes = 0;
     if (limit)
 	oklog("SQLITE: keeping at most %d MB of property values and verb "
 	      "programs loaded (%lu MB now)\n", megabytes,
@@ -1558,8 +1563,10 @@ SqliteDatabase::shutdown(void)
     if (audit_mode != AUDIT_NONE)
 	oklog("SQLITE: audit %s\n", audit_failed ? "FAILED" : "passed");
     if (cache_loads || cache_evictions)
-	oklog("SQLITE: %lu loads from and %lu evictions to the database\n",
-	      cache_loads, cache_evictions);
+	oklog("SQLITE: %lu loads from and %lu evictions to the database "
+	      "(%lu loads of what the memory limit had unloaded less than "
+	      "%u seconds before)\n",
+	      cache_loads, cache_evictions, cache_reloads, THRASH_SECONDS);
     tracking = false;
     conn.close();
 

@@ -101,6 +101,9 @@ typedef struct Object {
     Pval *propval;
     Verbdef *verbdefs;		/* array of `nverbdefs' verbs, in order */
     int nverbdefs;
+    unsigned int evicted_at;	/* when the backend's memory limit last
+				 * unloaded something of it (time(), cut to
+				 * 32 bits), or 0 */
     void *waif_propdefs;	/* see waif.cc */
     int flags; /* see database.h for `flags' values */
     unsigned int nval; // number of propdefs

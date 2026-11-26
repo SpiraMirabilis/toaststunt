@@ -96,7 +96,11 @@
  * pending that affects the stored form of objects not themselves marked
  * as changed.  Unloading happens only in flush(), that is, between tasks.
  * MOO_SQLITE_EVICT=all or =random[:seed] unloads all (or a random half)
- * of what it can at every flush(), for testing.
+ * of what it can at every flush(), for testing.  A limit below what the
+ * server keeps using makes it load the same values and programs over and
+ * over; check_thrashing() logs a warning when, within a minute, a quarter
+ * of the limit's worth is loaded again less than a minute after the limit
+ * unloaded it.
  *
  * The alternative to a limit is an idle time
  * ($server_options.sqlite_cache_seconds, MOO_SQLITE_CACHE_SECONDS):
@@ -382,14 +386,16 @@ private:
     bool unload_propvals(Object *o);
     void load_values(Object *o, bool skip_large);
     bool evict_value(Object *o, unsigned slot);
-    void evict_large(Object *o, bool all);
+    bool evict_large(Object *o, bool all);
     void evict_idle(void);
     void charge_values(Object *o);
     void charge_programs(Object *o);
     void charge_everything(void);
     bool evictable(Object *o);
-    void evict_object(Object *o);
+    bool evict_object(Object *o);
     void evict(void);
+    void note_load(Object *o, size_t bytes);
+    void check_thrashing(time_t now);
     bool read_code(sqlite3_int64 rowid, int index, std::string *source);
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
@@ -500,6 +506,18 @@ private:
 					 * loaded and unloaded on their own;
 					 * MOO_SQLITE_LARGE_VALUE */
     unsigned long cache_loads = 0, cache_evictions = 0;
+    unsigned long cache_reloads = 0;	/* of what the limit had unloaded
+					 * less than THRASH_SECONDS before */
+
+    /* Thrashing: with a limit below what the server keeps using, flush()
+     * unloads what tasks load again straight after.  Counted over
+     * THRASH_SECONDS at a time (check_thrashing()).
+     */
+    static const unsigned THRASH_SECONDS = 60;
+    time_t thrash_window_start = 0;
+    unsigned long window_reloads = 0;
+    size_t window_reload_bytes = 0;
+    time_t last_thrash_warning = 0;
 
     double commit_interval = 1.0;	/* seconds */
     double last_commit = 0;
