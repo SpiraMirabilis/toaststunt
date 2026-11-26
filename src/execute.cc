@@ -741,7 +741,9 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass, bool
     RUN_ACTIV.vloc = var_ref(h->definer);
     RUN_ACTIV.verb = str_ref(vname);
     RUN_ACTIV.verbname = db->verb_names(*h);
-    RUN_ACTIV.debug = (db->verb_flags(*h) & VF_DEBUG);
+    /* a verb whose code could not be loaded raises, with or without `d' */
+    RUN_ACTIV.debug = (db->verb_flags(*h) & VF_DEBUG)
+        || program == unloadable_program();
     RUN_ACTIV.threaded = should_thread;
 
     alloc_rt_stack(&RUN_ACTIV, program->main_vector.max_stack);
@@ -3364,7 +3366,7 @@ do_server_program_task(Var _this, const char *verb, Var args, Var vloc,
     RUN_ACTIV.vloc = var_ref(vloc);
     RUN_ACTIV.verb = str_dup(verb);
     RUN_ACTIV.verbname = str_dup(verbname);
-    RUN_ACTIV.debug = debug;
+    RUN_ACTIV.debug = debug || program == unloadable_program();
     RUN_ACTIV.threaded = DEFAULT_THREAD_MODE;
     fill_in_rt_consts(env, program->version);
     set_rt_env_obj(env, SLOT_PLAYER, player);
@@ -3399,7 +3401,8 @@ do_input_task(Objid user, Parsed_Command * pc, Objid recv, const VerbRef& vh)
     RUN_ACTIV.vloc = var_ref(vh.definer);
     RUN_ACTIV.verb = str_ref(pc->verb);
     RUN_ACTIV.verbname = db->verb_names(vh);
-    RUN_ACTIV.debug = (db->verb_flags(vh) & VF_DEBUG);
+    RUN_ACTIV.debug = (db->verb_flags(vh) & VF_DEBUG)
+        || prog == unloadable_program();
     RUN_ACTIV.threaded = DEFAULT_THREAD_MODE;
     fill_in_rt_consts(env, prog->version);
     set_rt_env_obj(env, SLOT_PLAYER, user);
