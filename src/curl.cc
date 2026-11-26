@@ -243,23 +243,23 @@ parse_one_header(Var key, Var value, void *data, int first)
     }
 
     if (value.type == TYPE_STR)
-        return add_request_header(st, key.v.str, value.v.str);
+        return add_request_header(st, key.v.str.c_str(), value.v.str.c_str());
 
     if (value.type == TYPE_LIST) {
         for (int i = 1; i <= value.v.list[0].v.num; i++) {
             if (value.v.list[i].type != TYPE_STR) {
                 st->err = "Header values must be strings";
-                st->err_value = str_dup_to_var(key.v.str);
+                st->err_value = str_dup_to_var(key.v.str.c_str());
                 return 1;
             }
-            if (add_request_header(st, key.v.str, value.v.list[i].v.str))
+            if (add_request_header(st, key.v.str.c_str(), value.v.list[i].v.str.c_str()))
                 return 1;
         }
         return 0;
     }
 
     st->err = "Header values must be strings or lists of strings";
-    st->err_value = str_dup_to_var(key.v.str);
+    st->err_value = str_dup_to_var(key.v.str.c_str());
     return 1;
 }
 
@@ -316,28 +316,28 @@ parse_one_option(Var key, Var value, void *data, int first)
         st->err = "Option names must be strings";
         return 1;
     }
-    const char *name = key.v.str;
+    const char *name = key.v.str.c_str();
 
     if (!strcasecmp(name, "method")) {
         if (value.type != TYPE_STR) {
             st->err = "\"method\" must be a string";
             return 1;
         }
-        size_t len = strlen(value.v.str);
+        size_t len = strlen(value.v.str.c_str());
         if (len == 0 || len >= sizeof(req->method)) {
             st->err = "Unsupported request method";
-            st->err_value = str_dup_to_var(value.v.str);
+            st->err_value = str_dup_to_var(value.v.str.c_str());
             return 1;
         }
         for (size_t i = 0; i <= len; i++)
-            req->method[i] = toupper((unsigned char)value.v.str[i]);
+            req->method[i] = toupper((unsigned char)value.v.str.c_str()[i]);
         bool ok = false;
         for (int i = 0; curl_allowed_methods[i]; i++)
             if (!strcmp(req->method, curl_allowed_methods[i]))
                 ok = true;
         if (!ok) {
             st->err = "Unsupported request method";
-            st->err_value = str_dup_to_var(value.v.str);
+            st->err_value = str_dup_to_var(value.v.str.c_str());
             return 1;
         }
         st->have_method = true;
@@ -347,7 +347,7 @@ parse_one_option(Var key, Var value, void *data, int first)
             return 1;
         }
         int len;
-        const char *bytes = binary_to_raw_bytes(value.v.str, &len);
+        const char *bytes = binary_to_raw_bytes(value.v.str.c_str(), &len);
         if (bytes == nullptr) {
             st->err = "\"body\" is an invalid binary string";
             return 1;
@@ -362,7 +362,7 @@ parse_one_option(Var key, Var value, void *data, int first)
             return 1;
         }
         int rv = set_body_bytes(st, json, strlen(json));
-        free_str(json);
+        free(json);
         if (rv)
             return 1;
         st->have_json = true;
@@ -506,7 +506,7 @@ parse_response_headers(const char *raw, size_t len)
 static void curl_thread_callback(Var arglist, Var *ret, void *extra_data)
 {
     curl_request *req = (curl_request *)extra_data;
-    const char *url = arglist.v.list[1].v.str;
+    const char *url = arglist.v.list[1].v.str.c_str();
     CURL *curl_handle;
     CURLcode res;
     CurlMemoryStruct chunk, header_chunk;
@@ -769,9 +769,9 @@ bf_url_encode(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     Var r;
-    const char *url = arglist.v.list[1].v.str;
+    const char *url = arglist.v.list[1].v.str.c_str();
 
-    char *encoded = curl_easy_escape(curl_handle, url, memo_strlen(url));
+    char *encoded = curl_easy_escape(curl_handle, url, arglist.v.list[1].v.str.bytes());
 
     if (encoded == nullptr) {
         free_var(arglist);
@@ -796,9 +796,9 @@ bf_url_decode(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     Var r;
-    const char *url = arglist.v.list[1].v.str;
+    const char *url = arglist.v.list[1].v.str.c_str();
 
-    char *decoded = curl_easy_unescape(curl_handle, url, memo_strlen(url), nullptr);
+    char *decoded = curl_easy_unescape(curl_handle, url, arglist.v.list[1].v.str.bytes(), nullptr);
 
     if (decoded == nullptr) {
         free_var(arglist);

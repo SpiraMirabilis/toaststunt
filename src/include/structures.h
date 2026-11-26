@@ -147,7 +147,7 @@ struct WaifPropdefs;
 #endif
 
     Var str_dup_to_var(const char *s);
-    Var str_ref_to_var(const char *s);
+    Var str_ref_to_var(Str s);
 typedef struct Waif {
     Objid			        _class;
     Objid			        owner;
@@ -167,7 +167,7 @@ struct AnonObject;
 
     struct Var {
     union {
-	const char *str;	/* STR */
+	Str str;		/* STR */
 	Num num;		/* NUM, CATCH, FINALLY */
 	Objid obj;		/* OBJ */
 	enum error err;		/* ERR */
@@ -278,7 +278,7 @@ str_dup_to_var(const char *s)
 }
 
 inline Var
-str_ref_to_var(const char *s)
+str_ref_to_var(Str s)
 {
     Var r;
 

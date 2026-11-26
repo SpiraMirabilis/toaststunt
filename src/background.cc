@@ -295,8 +295,8 @@ bf_threads(Var arglist, Byte next, void *vdata, Objid progr)
 static package bf_thread_pool(Var arglist, Byte next, void *vdata, Objid progr)
 {
     const int nargs = arglist.v.list[0].v.num;
-    const char* func = arglist.v.list[1].v.str;
-    const char* pool = arglist.v.list[2].v.str;
+    const char* func = arglist.v.list[1].v.str.c_str();
+    const char* pool = arglist.v.list[2].v.str.c_str();
     const int value = (nargs > 2 ? arglist.v.list[3].v.num : 0);
     free_var(arglist);
 

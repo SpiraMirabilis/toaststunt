@@ -376,7 +376,7 @@ gen_value(JsonWriter& g, Var v, const FlatFileDatabase::AnonResolver& anon)
 	gen_int(g, v.v.num);
 	break;
     case TYPE_STR:
-	gen_moo_string(g, v.v.str);
+	gen_moo_string(g, v.v.str.c_str());
 	break;
     case TYPE_OBJ:
 	gen_tagged_int(g, "obj", v.v.obj);
@@ -542,7 +542,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     gen_key(g, "id");
     gen_int(g, oid);
     gen_key(g, "name");
-    gen_moo_string(g, o->name);
+    gen_moo_string(g, o->name.c_str());
     gen_key(g, "flags");
     gen_int(g, o->flags);
     gen_key(g, "owner");
@@ -566,7 +566,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 
 	g.begin_object();
 	gen_key(g, "names");
-	gen_moo_string(g, v->name);
+	gen_moo_string(g, v->name.c_str());
 	gen_key(g, "owner");
 	gen_int(g, v->owner);
 	gen_key(g, "flags");
@@ -601,7 +601,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     gen_key(g, "propdefs");
     g.begin_array();
     for (i = 0; i < o->propdefs.cur_length; i++)
-	gen_moo_string(g, o->propdefs.l[i].name);
+	gen_moo_string(g, o->propdefs.l[i].name.c_str());
     g.end_array();
 
     std::vector<std::pair<Object *, int> > layout;
@@ -633,7 +633,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 	else
 	    gen_tagged_int(g, "obj", definer->id);
 	gen_key(g, "name");
-	gen_moo_string(g, definer->propdefs.l[layout[i].second].name);
+	gen_moo_string(g, definer->propdefs.l[layout[i].second].name.c_str());
 	gen_key(g, "value");
 	json_gen_value(g, p->var);
 	gen_key(g, "owner");
@@ -1093,7 +1093,7 @@ as_moo_string(const JNode& n)
     throw json_load_error("expected a string");
 }
 
-static const char *
+static Str
 interned(const std::string& s)
 {
     return str_intern(s.c_str());
@@ -1286,7 +1286,7 @@ FlatFileDatabase::json_read_object(const JNode& rec, Object *o, bool anonymous,
     if (o->nverbdefs > 0) {
 	o->verbdefs = (Verbdef *) mymalloc(o->nverbdefs * sizeof(Verbdef), M_VERBDEF);
 	for (int i = 0; i < o->nverbdefs; i++) {
-	    o->verbdefs[i].name = 0;
+	    o->verbdefs[i].name = Str::null();
 	    o->verbdefs[i].program = 0;
 	}
     }
@@ -1333,9 +1333,9 @@ FlatFileDatabase::json_read_object(const JNode& rec, Object *o, bool anonymous,
     o->propdefs.l = n ? (Propdef *) mymalloc(n * sizeof(Propdef), M_PROPDEF) : 0;
     for (int i = 0; i < n; i++) {
 	o->propdefs.l[i] = priv_new_propdef(interned(as_moo_string(propdefs.items[i])));
-#define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name, #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
 	if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
-	    oklog("DB_WARNING: Property #%" PRIdN ".%s has a reserved name\n", o->id, o->propdefs.l[i].name);
+	    oklog("DB_WARNING: Property #%" PRIdN ".%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_str());
 #undef CHECK_PROP_NAME
     }
 
@@ -1376,7 +1376,7 @@ FlatFileDatabase::json_place_propvals(Object *o,
      */
     priv_property_layout(o, layout);
     for (size_t i = 0; i < layout.size(); i++) {
-	std::string name = layout[i].first->propdefs.l[layout[i].second].name;
+	std::string name = layout[i].first->propdefs.l[layout[i].second].name.c_str();
 	for (size_t k = 0; k < name.size(); k++)
 	    name[k] = tolower((unsigned char) name[k]);
 	slot_of[std::make_pair(layout[i].first, name)] = i;

@@ -41,8 +41,8 @@
 extern int json_parse_string(const char *str, size_t len, int embedded_types,
                              int max_depth, int strict, Var *out);
 
-/* Generate JSON text for a MOO value.  Returns a str_dup()'d string
- * (release with free_str()) or nullptr on failure.  Main thread only. */
+/* Generate JSON text for a MOO value.  Returns a malloc()'d C string
+ * (release with free()) or nullptr on failure.  Main thread only. */
 extern char *json_generate_string(Var v, int embedded_types, int disable_binary_escapes);
 
 #endif /* JSON_H */

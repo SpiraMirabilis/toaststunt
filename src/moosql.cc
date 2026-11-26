@@ -340,7 +340,7 @@ mysql_connection_status(MYSQL_CONN *wrapper)
 static bool
 str_is(Var v, const char *s)
 {
-    return v.type == TYPE_STR && !strcmp(v.v.str, s);
+    return v.type == TYPE_STR && !strcmp(v.v.str.c_str(), s);
 }
 
 /* mapforeach() callback that sets connection options. */
@@ -633,8 +633,8 @@ bf_mysql_query(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_INVARG);
     }
 
-    const char *query = arglist.v.list[2].v.str;
-    int failed = mysql_real_query(wrapper->conn, query, memo_strlen(query)) != 0;
+    Str query = arglist.v.list[2].v.str;
+    int failed = mysql_real_query(wrapper->conn, query.data(), query.bytes()) != 0;
     free_var(arglist);
     if (failed) {
         char error_string[MOOSQL_ERROR_LEN];
@@ -656,11 +656,11 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_PERM);
     }
     Objid cid = next_mysql_connection - 1;
-    const char *hostname = arglist.v.list[1].v.str;
+    const char *hostname = arglist.v.list[1].v.str.c_str();
     const int port = arglist.v.list[2].v.num;
-    const char *username = arglist.v.list[3].v.str;
-    const char *password = arglist.v.list[4].v.str;
-    const char *dbname = arglist.v.list[5].v.str;
+    const char *username = arglist.v.list[3].v.str.c_str();
+    const char *password = arglist.v.list[4].v.str.c_str();
+    const char *dbname = arglist.v.list[5].v.str.c_str();
     if (arglist.v.list[0].v.num == 6)
         cid = arglist.v.list[6].v.obj;
 
@@ -702,7 +702,7 @@ static package
 bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid progr)
 {
     MYSQL_CONN *wrapper = nullptr;
-    const char *string;
+    Str string;
     if (arglist.v.list[0].v.num == 2) {
         if (arglist.v.list[1].type != TYPE_OBJ) {
             free_var(arglist);
@@ -722,7 +722,7 @@ bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid progr)
         string = arglist.v.list[1].v.str;
     }
 
-    char *escaped = escape_string(wrapper, string, memo_strlen(string));
+    char *escaped = escape_string(wrapper, string.data(), string.bytes());
     Var r = str_dup_to_var(escaped);
     free(escaped);
     free_var(arglist);

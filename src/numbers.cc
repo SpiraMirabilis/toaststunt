@@ -146,8 +146,8 @@ become_integer(Var in, Num *ret, int called_from_toint)
             break;
         case TYPE_STR:
             if (!(called_from_toint
-                    ? parse_number(in.v.str, ret, 1)
-                    : parse_object(in.v.str, ret)))
+                    ? parse_number(in.v.str.c_str(), ret, 1)
+                    : parse_object(in.v.str.c_str(), ret)))
                 *ret = 0;
             break;
         case TYPE_OBJ:
@@ -183,7 +183,7 @@ become_float(Var in, double *ret)
                     *ret = (double) in.v.num;
             break;
         case TYPE_STR:
-            if (!parse_float(in.v.str, ret) || !IS_REAL(*ret))
+            if (!parse_float(in.v.str.c_str(), ret) || !IS_REAL(*ret))
                 return E_INVARG;
             break;
         case TYPE_OBJ:

@@ -55,8 +55,8 @@ typedef struct {
     Objid progr;
     Objid recv;
     Var vloc;
-    const char *verb;
-    const char *verbname;
+    Str verb;
+    Str verbname;
     int debug;
     bool threaded;
 } activation;
@@ -86,7 +86,7 @@ extern enum error call_verb(Objid obj, const char *vname,
 			    Var _this, Var args, int do_pass);
 /* if your vname is already a moo str (via str_dup) then you can
    use this interface instead */
-extern enum error call_verb2(Objid obj, const char *vname,
+extern enum error call_verb2(Objid obj, Str vname,
 			     Var _this, Var args, int do_pass, bool should_thread);
 
 extern int setup_activ_for_eval(Program * prog);
@@ -126,16 +126,16 @@ class DbWriter;
 
 extern void write_activ_as_pi(DbWriter&, activation);
 extern int read_activ_as_pi(DbReader&, activation *);
-void write_rt_env(DbWriter&, const char **var_names, Var * rt_env,
+void write_rt_env(DbWriter&, Str *var_names, Var * rt_env,
 		  unsigned size);
-int read_rt_env(DbReader&, const char ***old_names, Var ** rt_env,
+int read_rt_env(DbReader&, Str **old_names, Var ** rt_env,
 		int *old_size);
-Var *reorder_rt_env(Var * old_rt_env, const char **old_names,
+Var *reorder_rt_env(Var * old_rt_env, Str *old_names,
 		    int old_size, Program * prog);
 extern void free_reordered_rt_env_values(void);
 extern void write_activ(DbWriter&, activation a);
 extern int read_activ(DbReader&, activation * a, int which_vector);
-extern Var make_rt_var_map(Var * rt_env, const char **var_names, unsigned size);
+extern Var make_rt_var_map(Var * rt_env, Str *var_names, unsigned size);
 
 extern bool get_thread_mode();
 extern void set_thread_mode(bool mode);

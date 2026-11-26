@@ -82,10 +82,8 @@ mymalloc(unsigned size, Memory_Type type)
         }
 #endif /* ENABLE_GC */
 
-#ifdef MEMO_SIZE
         if (type == M_STRING)
-            metadata->size = size - 1;
-#endif /* MEMO_SIZE */
+            metadata->size = size - 1;	/* see `Str' */
 
 #ifdef MEMO_SIZE
         if (type == M_LIST || type == M_TREE)
@@ -96,33 +94,38 @@ mymalloc(unsigned size, Memory_Type type)
     return memptr;
 }
 
-const char *
-str_ref(const char *s)
+char *
+str_alloc(int len)
 {
-    addref(s);
-    return s;
+    char *r = (char *) mymalloc(len + 1, M_STRING);
+
+    r[len] = '\0';
+    return r;
 }
 
-char *
-str_dup(const char *s)
+Str
+str_new(const char *p, int len)
 {
-    char *r;
-
-    if (s == nullptr || *s == '\0') {
-        static char *emptystring;
+    if (len == 0) {
+        static Str emptystring;
         static std::once_flag emptystring_init;
 
         std::call_once(emptystring_init, []() {
-            emptystring = (char *) mymalloc(1, M_STRING);
-            *emptystring = '\0';
+            emptystring = str_seal(str_alloc(0));
         });
-        addref(emptystring);
-        return emptystring;
+        return str_ref(emptystring);
     } else {
-        r = (char *) mymalloc(strlen(s) + 1, M_STRING); /* NO MEMO HERE */
-        strcpy(r, s);
+        char *r = str_alloc(len);
+
+        memcpy(r, p, len);
+        return str_seal(r);
     }
-    return r;
+}
+
+Str
+str_dup(const char *s)
+{
+    return str_new(s, s ? strlen(s) : 0);
 }
 
 void *

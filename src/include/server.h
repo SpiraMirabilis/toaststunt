@@ -140,7 +140,7 @@ extern double server_float_option(const char *name, double defallt);
 				 * Otherwise, return DEFALLT.
 				 */
 
-extern char *server_string_option(const char *name,
+extern Str server_string_option(const char *name,
 				  const char *defallt);
 				/* If either $server_options or
 				 * $server_options.NAME does not exist, then

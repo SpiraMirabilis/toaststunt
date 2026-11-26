@@ -38,7 +38,7 @@ extern std::unordered_map<Waif *, bool> destroyed_waifs;
 #endif /* WAIF_DICT */
 
 typedef struct WaifPropdef {
-	const char	*name;
+	Str		name;
 	int		hash;
 } WaifPropdef;
 
@@ -76,7 +76,7 @@ extern Var read_waif(DbReader&);
 
 /* For a backend that stores waifs by identity instead (see sqlite_db.cc).
  */
-extern void waif_props(Waif *, std::vector<std::pair<const char *, Var>>& out);
+extern void waif_props(Waif *, std::vector<std::pair<Str, Var>>& out);
 				/* Appends the name and value (both borrowed)
 				 * of each of the waif's property values that
 				 * isn't clear, after bringing the waif up to
@@ -115,7 +115,7 @@ extern Var waif_undump_begin(unsigned index, Objid _class, Objid owner);
 extern void waif_undump_finish(Var waif, int length,
 			       const std::vector<std::pair<int, Var>>& props);
 extern void free_waif_propdefs(WaifPropdefs *);
-extern void *waif_rename_propdef(void *, const char *, const char *);
+extern void *waif_rename_propdef(void *, Str, Str);
 				/* Returns the propdefs to keep in place of
 				 * the first argument. */
 

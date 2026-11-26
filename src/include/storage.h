@@ -41,9 +41,8 @@ typedef enum GC_Color {
 
 typedef struct var_metadata {
     std::atomic<uint32_t> refcount;
-#ifdef MEMO_SIZE
-    uint32_t size;                      // MEMO_SIZE: strlen / list/map bytes
-#endif
+    uint32_t size;                      // a string's length in bytes (see
+                                        // `Str'); MEMO_SIZE: list/map bytes
 #ifdef ENABLE_GC
     GC_Color color:3;
     unsigned int buffered:1;
@@ -131,29 +130,77 @@ typedef enum Memory_Type {
     M_STRUCT, M_ARRAY
 } Memory_Type;
 
-extern char *str_dup(const char *);
-extern const char *str_ref(const char *);
-
 extern void myfree(void *where, Memory_Type type);
 extern void *mymalloc(unsigned size, Memory_Type type);
 extern void *myrealloc(void *where, unsigned size, Memory_Type type);
 
-static inline void		/* XXX was extern, fix for non-gcc compilers */
-free_str(const char *s)
+/* A MOO string: a handle on reference-counted, immutable character data
+ * allocated with `M_STRING'.  The data is preceded by a header holding
+ * its length in bytes and the reference count (see `var_metadata'), and
+ * followed by a NUL.
+ *
+ * `Str' is a plain value, like `Var': copying the handle does not take a
+ * reference.  Use `str_ref()' and `free_str()'.  It never converts
+ * implicitly to or from `const char *', so a pointer that is not a heap
+ * string cannot be passed where one is required.
+ *
+ * A null `Str' (`p == 0') stands for "no string" where a holder allows
+ * it.
+ */
+struct Str {
+    const char *p;
+
+    /* The characters, `bytes()' of them, followed by a NUL. */
+    const char *data() const { return p; }
+
+    /* The length in bytes. */
+    int bytes() const { return (int) (((const var_metadata *) p) - 1)->size; }
+
+    /* The string as C text.  Stops at an embedded NUL. */
+    const char *c_str() const { return p; }
+
+    bool is_null() const { return p == nullptr; }
+
+    /* The same string object (not the same contents). */
+    bool same(Str other) const { return p == other.p; }
+
+    static Str null() { Str s; s.p = nullptr; return s; }
+};
+
+/* A new string holding a copy of the C string `s'.  A null pointer gives
+ * the empty string.
+ */
+extern Str str_dup(const char *s);
+
+/* A new string holding a copy of `len' bytes at `p'. */
+extern Str str_new(const char *p, int len);
+
+/* Building a string in place: `str_alloc(len)' returns an uninitialized
+ * buffer for `len' bytes, already NUL-terminated at `[len]'.  Fill it,
+ * then turn it into a string with `str_seal()'.  The buffer must not be
+ * written to afterwards.
+ */
+extern char *str_alloc(int len);
+static inline Str
+str_seal(char *buffer)
 {
-    if (delref(s) == 0)
-	myfree((void *) s, M_STRING);
+    Str s;
+    s.p = buffer;
+    return s;
 }
 
-#ifdef MEMO_SIZE
-/*
- * Using the same mechanism as ref_count.h uses to hide Value ref counts,
- * keep a memozied strlen in the storage with the string.
- */
-#define memo_strlen(X)		((void)0, (((var_metadata *)(X))[-1].size))
-#else
-#define memo_strlen(X)		strlen(X)
+static inline Str
+str_ref(Str s)
+{
+    addref(s.p);
+    return s;
+}
 
-#endif /* MEMO_STRLEN */
+static inline void
+free_str(Str s)
+{
+    if (delref(s.p) == 0)
+	myfree((void *) s.p, M_STRING);
+}
 
 #endif				/* Storage_h */

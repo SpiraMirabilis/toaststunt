@@ -27,6 +27,7 @@
   policies, either expressed or implied, of Todd Sundsted.
  *****************************************************************************/
 
+#include <string>
 #include <assert.h>
 #include <mutex>
 
@@ -736,11 +737,11 @@ mapinsert(Var map, Var key, Var value)
 const rbnode *
 mapstrlookup(Var map, const char *key, Var *value, int case_matters)
 {
-    Var tmp;
-    tmp.type = TYPE_STR;
-    tmp.v.str = key;
+    Var tmp = str_dup_to_var(key);	/* a string value must be a heap string */
+    const rbnode *r = maplookup(map, tmp, value, case_matters);
 
-    return maplookup(map, tmp, value, case_matters);
+    free_var(tmp);
+    return r;
 }
 
 const rbnode *
@@ -1052,14 +1053,14 @@ bf_mapdelete(Var arglist, Byte next, void *vdata, Objid progr)
                 stream_add_string(s, "Key ");
                 unparse_value(s, key);
                 stream_add_string(s, " not found in map");
-                const char *msg = str_dup(stream_contents(s));
+                std::string msg = stream_contents(s);
                 free_stream(s);
 
                 /* `key' belongs to arglist; take our own reference before freeing it. */
                 Var value = var_ref(key);
                 free_var(r);
                 free_var(arglist);
-                return make_raise_pack(E_RANGE, msg, value);
+                return make_raise_pack(E_RANGE, msg.c_str(), value);
             }
         }
     } else {

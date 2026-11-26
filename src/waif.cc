@@ -101,14 +101,14 @@ gen_waif_propdefs(Objid _class)
     WaifPropdefs *wpd;
     int cnt, x, c;
     Var ancestors, ancestor;
-    std::vector<const char *> names;
+    std::vector<Str> names;
 
     ancestors = db->ancestors(Var::new_obj(_class), true);
     FOR_EACH(ancestor, ancestors, x, c) {
         Var pnames = db->all_propdef_names(ancestor), pname;
         int y, d;
         FOR_EACH(pname, pnames, y, d)
-            if (pname.v.str[0] == WAIF_PROP_PREFIX)
+            if (pname.v.str.data()[0] == WAIF_PROP_PREFIX)
                 names.push_back(str_ref(pname.v.str));
         free_var(pnames);
     }
@@ -123,7 +123,7 @@ gen_waif_propdefs(Objid _class)
     wpd->length = cnt;
     for (int i = 0; i < cnt; ++i) {
         wpd->defs[i].name = names[i];   /* takes the reference */
-        wpd->defs[i].hash = str_hash(names[i]);
+        wpd->defs[i].hash = str_hash(names[i].c_str());
     }
     db->set_waif_propdefs(_class, wpd);
     free_var(ancestors);
@@ -133,7 +133,7 @@ gen_waif_propdefs(Objid _class)
  * (nullptr if they had to be discarded).
  */
 void *
-waif_rename_propdef(void *propdefs, const char *old, const char *_new)
+waif_rename_propdef(void *propdefs, Str old, Str _new)
 {
     WaifPropdefs *wpd = (WaifPropdefs *)propdefs;
     int i;
@@ -149,12 +149,12 @@ waif_rename_propdef(void *propdefs, const char *old, const char *_new)
      * them to all lose their values.  The Right Thing would be for  XXX
      * them to all KEEP the values, but that's not going to be easy! XXX
      */
-    if (old[0] == WAIF_PROP_PREFIX && _new[0] == WAIF_PROP_PREFIX) {
+    if (old.data()[0] == WAIF_PROP_PREFIX && _new.data()[0] == WAIF_PROP_PREFIX) {
         for (i = 0; i < wpd->length; ++i)
-            if (wpd->defs[i].name == old) {
+            if (wpd->defs[i].name.same(old)) {
                 free_str(old);
                 wpd->defs[i].name = str_ref(_new);
-                wpd->defs[i].hash = str_hash(_new);
+                wpd->defs[i].hash = str_hash(_new.c_str());
                 return wpd;
             }
         panic_moo("waif_rename_propdef(): missing old propdef?");
@@ -292,7 +292,7 @@ find_propval_offset(Waif *w, const char *name, int *pidx)
     /* First find the offset into the list of possible properties
      */
     for (i = 0, pd = w->propdefs->defs; i < w->propdefs->length; ++i, ++pd)
-        if (pd->hash == hash && !strcasecmp(pd->name, name))
+        if (pd->hash == hash && !strcasecmp(pd->name.c_str(), name))
             goto found;
     return -2;
 
@@ -488,7 +488,7 @@ update_waif_propdefs(Waif *waif)
              * we're out of old defs!
              */
             break;
-        } else if (a->name == b->name) {
+        } else if (a->name.same(b->name)) {
             /* Unchanged, keep going, copy propval if any */
             int idx = a - old->defs;
 
@@ -504,7 +504,7 @@ update_waif_propdefs(Waif *waif)
          * from A.
          */
         for (tmp = a + 1; tmp < a_end; ++tmp)
-            if (tmp->name == b->name)
+            if (tmp->name.same(b->name))
                 break;
         if (tmp != a_end) {
             /* If the above loop found b, then everything between
@@ -1136,7 +1136,7 @@ read_waif(DbReader& in)
  */
 
 void
-waif_props(Waif *w, std::vector<std::pair<const char *, Var>>& out)
+waif_props(Waif *w, std::vector<std::pair<Str, Var>>& out)
 {
     update_waif_propdefs(w);
     if (!w->propdefs)
@@ -1193,7 +1193,7 @@ waif_restore_props(Waif *w, std::vector<std::pair<std::string, Var>>& props)
         int i;
 
         for (i = 0; i < pd->length; ++i)
-            if (!strcasecmp(pd->defs[i].name, p.first.c_str()))
+            if (!strcasecmp(pd->defs[i].name.c_str(), p.first.c_str()))
                 break;
         if (i < pd->length && p.second.type != TYPE_CLEAR)
             vals.push_back(std::make_pair(i, p.second));

@@ -85,7 +85,7 @@ get_pcre(const char *string, unsigned char options)
             auto entry = *entry_to_delete;
             pcre_pattern_cache.erase(entry_to_delete);
             free_entry(entry.second);
-            free_str(entry.first.first);
+            free((void *) entry.first.first);
         }
 
         int errorcode;
@@ -109,7 +109,7 @@ get_pcre(const char *string, unsigned char options)
             PCRE2_UCHAR error_buffer[256];
             pcre2_get_error_message(errorcode, error_buffer, sizeof(error_buffer));
             snprintf(buf, sizeof(buf), "PCRE2 compile error at offset %zu: %s", error_offset, (char*)error_buffer);
-            entry->error = str_dup(buf);
+            entry->error = strdup(buf);
         } else {
             (void)pcre2_jit_compile(entry->re, PCRE2_JIT_COMPLETE);
             (void)pcre2_pattern_info(entry->re, PCRE2_INFO_CAPTURECOUNT, &(entry->captures));
@@ -118,7 +118,7 @@ get_pcre(const char *string, unsigned char options)
         if (entry->error == nullptr) {
             /* Add a second reference for the cache itself */
             entry->refcount++;
-            pcre_pattern_cache[std::make_pair(str_dup(string), options)] = entry;
+            pcre_pattern_cache[std::make_pair((const char *) strdup(string), options)] = entry;
         }
     }
 
@@ -139,8 +139,8 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
     unsigned char options = 0;
     unsigned char flags = FIND_ALL;
 
-    subject = arglist.v.list[1].v.str;
-    pattern = arglist.v.list[2].v.str;
+    subject = arglist.v.list[1].v.str.c_str();
+    pattern = arglist.v.list[2].v.str.c_str();
     options = (arglist.v.list[0].v.num >= 3 && is_true(arglist.v.list[3])) ? 0 : PCRE2_CASELESS;
 
     if (arglist.v.list[0].v.num >= 4 && !is_true(arglist.v.list[4]))
@@ -185,7 +185,7 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
     /* Variables pertaining to the main execution loop */
     int offset = 0, rc = 0, i = 0;
     uint32_t named_substrings;
-    int subject_length = memo_strlen(subject);
+    int subject_length = arglist.v.list[1].v.str.bytes();
     unsigned int loops = 0;
 
     /* Check for the existence of the pcre_match_max_iterations server option to determine
@@ -261,11 +261,11 @@ bf_pcre_match(Var arglist, Byte next, void *vdata, Objid progr)
                     result = mapinsert(result, var_ref(position), pos);
 
                     /* Extract the substring itself */
-                    char *substring = (char *)mymalloc(substring_size + 1, M_STRING);
+                    char *substring = str_alloc(substring_size);
                     snprintf(substring, substring_size + 1, "%.*s", substring_size, subject + ovector[2 * n]);
                     Var substring_var;
                     substring_var.type = TYPE_STR;
-                    substring_var.v.str = substring;
+                    substring_var.v.str = str_seal(substring);
                     result = mapinsert(result, var_ref(match), substring_var);
 
                     named_groups = mapinsert(named_groups, str_dup_to_var((const char*)(tabptr + 2)), result);
@@ -332,7 +332,7 @@ static void free_entry(pcre_cache_entry *entry)
         pcre2_code_free(entry->re);
 
     if (entry->error != nullptr)
-        free_str(entry->error);
+        free(entry->error);
 
     free(entry);
 }
@@ -344,7 +344,7 @@ static void delete_cache_entry(const char *pattern, unsigned char options)
     auto it = pcre_pattern_cache.find(pair);
     auto entry = *it;
     pcre_pattern_cache.erase(it);
-    free_str(entry.first.first);
+    free((void *) entry.first.first);
     free_entry(entry.second);
     pthread_mutex_unlock(&cache_mutex);
 }
@@ -364,8 +364,8 @@ static Var result_indices(PCRE2_SIZE ovector[], int n)
 static package
 bf_pcre_replace(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    const char *linebuf = arglist.v.list[1].v.str;
-    const char *pattern = arglist.v.list[2].v.str;
+    const char *linebuf = arglist.v.list[1].v.str.c_str();
+    const char *pattern = arglist.v.list[2].v.str.c_str();
 
     int err;
     pcrs_job *job = pcrs_compile_command(pattern, &err);
@@ -379,7 +379,7 @@ bf_pcre_replace(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     char *result;
-    size_t length = memo_strlen(linebuf);
+    size_t length = arglist.v.list[1].v.str.bytes();
 
     err = pcrs_execute(job, linebuf, length, &result, &length);
     pcrs_free_job(job);
@@ -437,7 +437,7 @@ pcre_shutdown(void)
 {
     for (const auto& x : pcre_pattern_cache) {
         free_entry(x.second);
-        free_str(x.first.first);
+        free((void *) x.first.first);
     }
 
     pcre_pattern_cache.clear();

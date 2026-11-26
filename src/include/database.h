@@ -394,10 +394,10 @@ public:
 
     virtual void set_object_owner(Objid oid, Objid owner) = 0;
 
-    virtual const char *object_name(Objid) = 0;
+    virtual Str object_name(Objid) = 0;
 				/* Returns a new reference to the name. */
 
-    virtual void set_object_name(Objid oid, const char *name) = 0;
+    virtual void set_object_name(Objid oid, Str name) = 0;
 				/* Takes ownership of NAME. */
 
     virtual Var object_parents(Objid) = 0;
@@ -489,7 +489,7 @@ public:
     virtual void note_waif_freed(Waif *) {}
 				/* Called just before a waif is freed. */
 
-    virtual int add_propdef(Var obj, const char *pname,
+    virtual int add_propdef(Var obj, Str pname,
     			  Var value, Objid owner,
     			  unsigned flags) = 0;
 				/* Returns true (and actually adds the property
@@ -503,7 +503,7 @@ public:
 				 */
 
     virtual int rename_propdef(Var obj, const char *old,
-    			     const char *_new) = 0;
+    			     Str _new) = 0;
 				/* Returns true (and actually renames the
 				 * propdef on OBJ) iff (1) a propdef with the
 				 * name OLD existed on OBJ, (2) no property
@@ -602,7 +602,7 @@ public:
 
 
     /**** verbs ****/
-    virtual int  add_verb(Var obj, const char *vnames,
+    virtual int  add_verb(Var obj, Str vnames,
     			Objid owner, unsigned flags,
     			db_arg_spec dobj, db_prep_spec prep,
     			db_arg_spec iobj) = 0;
@@ -662,9 +662,9 @@ public:
 				 */
 
 
-    virtual const char *verb_names(const VerbRef&) = 0;
+    virtual Str verb_names(const VerbRef&) = 0;
 
-    virtual void set_verb_names(const VerbRef&, const char *) = 0;
+    virtual void set_verb_names(const VerbRef&, Str) = 0;
 				/* verb_names() returns a new reference;
 				 * set_verb_names() takes ownership of the
 				 * string.

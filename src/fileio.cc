@@ -67,7 +67,7 @@ struct file_handle {
 typedef struct line_buffer line_buffer;
 
 struct line_buffer {
-    char *line;
+    Str line;
     struct line_buffer *next;
 };
 
@@ -116,7 +116,7 @@ static file_mode file_handle_mode(Var fhandle) {
 
 static void file_handle_destroy(Var fhandle) {
     Num i = fhandle.v.num;
-    free_str(file_table[i].name);
+    free(file_table[i].name);
     file_table.erase(i);
     if (file_table.size() == 0)
         next_handle = 1;
@@ -142,7 +142,7 @@ static Var file_handle_new(const char *name, file_type type, file_mode mode) {
     if (handle >= 0) {
         file_handle file;
         file.valid = 1;
-        file.name = str_dup(name);
+        file.name = strdup(name);
         file.type = type;
         file.mode = mode;
         file.file = nullptr;
@@ -353,8 +353,8 @@ bf_file_open(Var arglist, Byte next, void *vdata, Objid progr)
     package r;
     Var fhandle;
     const char *real_filename;
-    const char *filename = arglist.v.list[1].v.str;
-    const char *mode = arglist.v.list[2].v.str;
+    const char *filename = arglist.v.list[1].v.str.c_str();
+    const char *mode = arglist.v.list[2].v.str.c_str();
     const char *fmode;
     file_mode rmode;
     file_type type;
@@ -568,7 +568,7 @@ static void free_line_buffer(line_buffer *head, int strings_too) {
     }
 }
 
-static line_buffer *new_line_buffer(char *line) {
+static line_buffer *new_line_buffer(Str line) {
     line_buffer *p = (line_buffer *)mymalloc(sizeof(line_buffer), M_STRUCT);
     p->line = line;
     p->next = nullptr;
@@ -623,7 +623,7 @@ bf_file_readlines(Var arglist, Byte next, void *vdata, Objid progr)
              * and seek to EOF or to the end_line, whichever comes first
              */
 
-            linebuf_head = linebuf_cur = new_line_buffer(nullptr);
+            linebuf_head = linebuf_cur = new_line_buffer(Str::null());
 
             while ((current_line != end)
                     && ((line = file_get_line(fhandle, &len)) != nullptr)) {
@@ -677,7 +677,7 @@ bf_file_writeline(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
     Var fhandle = arglist.v.list[1];
-    const char *buffer = arglist.v.list[2].v.str;
+    const char *buffer = arglist.v.list[2].v.str.c_str();
     const char *rawbuffer;
     file_mode mode;
     file_type type;
@@ -827,7 +827,7 @@ bf_file_write(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
     Var fhandle = arglist.v.list[1], rv;
-    const char *buffer = arglist.v.list[2].v.str;
+    const char *buffer = arglist.v.list[2].v.str.c_str();
     const char *rawbuffer;
     file_mode mode;
     file_type type;
@@ -877,7 +877,7 @@ bf_file_seek(Var arglist, Byte next, void *vdata, Objid progr)
     package r;
     Var fhandle = arglist.v.list[1];
     Num seek_to = arglist.v.list[2].v.num;
-    const char *whence = arglist.v.list[3].v.str;
+    const char *whence = arglist.v.list[3].v.str.c_str();
     int whnce = 0, whence_ok = 1;
     FILE *f;
 
@@ -978,7 +978,7 @@ static int file_stat(Objid progr, Var filespec, package *r, struct stat *buf) {
     if (!file_verify_caller(progr)) {
         *r = file_raise_notokcall("file_stat", progr);
     } else if (filespec.type == TYPE_STR) {
-        const char *filename = filespec.v.str;
+        const char *filename = filespec.v.str.c_str();
         const char *real_filename;
 
         if ((real_filename = file_resolve_path(filename)) == nullptr) {
@@ -1224,7 +1224,7 @@ bf_file_list(Var arglist, Byte next, void *vdata, Objid progr)
        than the original scandir method.   -- AAB 06/03/97
      */
     package r;
-    const char *pathspec = arglist.v.list[1].v.str;
+    const char *pathspec = arglist.v.list[1].v.str.c_str();
     const char *real_pathname;
     int   detailed = (arglist.v.list[0].v.num > 1
                       ? is_true(arglist.v.list[2])
@@ -1295,7 +1295,7 @@ static package
 bf_file_mkdir(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
-    const char *pathspec = arglist.v.list[1].v.str;
+    const char *pathspec = arglist.v.list[1].v.str.c_str();
     const char *real_pathname;
 
     if (!file_verify_caller(progr)) {
@@ -1321,7 +1321,7 @@ static package
 bf_file_rmdir(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
-    const char *pathspec = arglist.v.list[1].v.str;
+    const char *pathspec = arglist.v.list[1].v.str.c_str();
     const char *real_pathname;
 
     if (!file_verify_caller(progr)) {
@@ -1347,7 +1347,7 @@ static package
 bf_file_remove(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
-    const char *pathspec = arglist.v.list[1].v.str;
+    const char *pathspec = arglist.v.list[1].v.str.c_str();
     const char *real_pathname;
 
     if (!file_verify_caller(progr)) {
@@ -1372,14 +1372,16 @@ static package
 bf_file_rename(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
-    const char *fromspec = arglist.v.list[1].v.str;
-    const char *tospec = arglist.v.list[2].v.str;
+    const char *fromspec = arglist.v.list[1].v.str.c_str();
+    const char *tospec = arglist.v.list[2].v.str.c_str();
     char *real_fromspec = nullptr;
-    const char *real_tospec;
+    const char *real_tospec, *resolved;
 
     if (!file_verify_caller(progr)) {
         r = file_raise_notokcall("file_rename", progr);
-    } else if ((real_fromspec = str_dup(file_resolve_path(fromspec))) == nullptr) {
+    } else if ((resolved = file_resolve_path(fromspec)) == nullptr) {
+        r =  file_raise_notokfilename("file_rename", fromspec);
+    } else if ((real_fromspec = strdup(resolved)) == nullptr) {
         r =  file_raise_notokfilename("file_rename", fromspec);
     } else if ((real_tospec = file_resolve_path(tospec)) == nullptr) {
         r =  file_raise_notokfilename("file_rename", tospec);
@@ -1390,7 +1392,7 @@ bf_file_rename(Var arglist, Byte next, void *vdata, Objid progr)
             r = no_var_pack();
     }
     if (real_fromspec)
-        free_str(real_fromspec);
+        free(real_fromspec);
     free_var(arglist);
     return r;
 }
@@ -1427,8 +1429,8 @@ static package
 bf_file_chmod(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package r;
-    const char *pathspec = arglist.v.list[1].v.str;
-    const char *modespec = arglist.v.list[2].v.str;
+    const char *pathspec = arglist.v.list[1].v.str.c_str();
+    const char *modespec = arglist.v.list[2].v.str.c_str();
     mode_t newmode;
     const char *real_filename;
 
@@ -1491,7 +1493,7 @@ bf_file_grep(Var arglist, Byte next, void *vdata, Objid progr)
     {
         tmp_name.type = TYPE_STR;
         tmp_num.type = TYPE_INT;
-        arg_length = memo_strlen(arglist.v.list[2].v.str);
+        arg_length = arglist.v.list[2].v.str.bytes();
         ret = new_list(0);
 
         if (arglist.v.list[0].v.num >= 3 && is_true(arglist.v.list[3]))
@@ -1502,7 +1504,7 @@ bf_file_grep(Var arglist, Byte next, void *vdata, Objid progr)
         while ((line = file_get_line(fhandle, &len)) != nullptr)
         {
             line_num++;
-            if (len > 0 && strindex(line, len, arglist.v.list[2].v.str, arg_length, 0))
+            if (len > 0 && strindex(line, len, arglist.v.list[2].v.str.c_str(), arg_length, 0))
             {
                 tmp = new_list(0);
                 /* Strip the trailing newline using the length we were given;

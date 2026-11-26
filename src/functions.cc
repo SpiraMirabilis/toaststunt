@@ -91,9 +91,9 @@ register_bi_functions()
 /*** register ***/
 
 struct bft_entry {
-    const char *name;
+    Str name;
     const char *protect_str;
-    const char *verb_str;
+    Str verb_str;
     int minargs;
     int maxargs;
     var_type *prototype;
@@ -123,7 +123,7 @@ register_common(const char *name, int minargs, int maxargs, bf_type func,
     }
     bf_table[top_bf_table].name = str_dup(name);
     stream_printf(s, "protect_%s", name);
-    bf_table[top_bf_table].protect_str = str_dup(reset_stream(s));
+    bf_table[top_bf_table].protect_str = strdup(reset_stream(s));
     stream_printf(s, "bf_%s", name);
     bf_table[top_bf_table].verb_str = str_dup(reset_stream(s));
     bf_table[top_bf_table].minargs = minargs;
@@ -181,7 +181,7 @@ name_func_by_num(unsigned n)
     if (n >= top_bf_table)
 	return func_not_found_msg;
     else
-        return bf_table[n].name;
+        return bf_table[n].name.c_str();
 }
 
 unsigned
@@ -190,7 +190,7 @@ number_func_by_name(const char *name)
     unsigned i;
 
     for (i = 0; i < top_bf_table; i++)
-	if (!strcasecmp(name, bf_table[i].name))
+	if (!strcasecmp(name, bf_table[i].name.c_str()))
 	    return i;
 
     return FUNC_NOT_FOUND;
@@ -272,7 +272,7 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
                 free_var(arglist);
 
                 stream_printf(error_msg, "%s (args[%i] of %s() expected %s; got %s)",
-                              unparse_error(E_TYPE), k + 1, f->name, parse_type(proto), parse_type(arg));
+                              unparse_error(E_TYPE), k + 1, f->name.c_str(), parse_type(proto), parse_type(arg));
 
                 return make_raise_pack(E_TYPE, reset_stream(error_msg), var_ref(zero));
             }
@@ -320,7 +320,7 @@ read_bi_func_data(DbReader& r, Byte f_id, void **bi_func_state, Byte * bi_func_p
 	*bi_func_state = (*(bf_table[f_id].read)) (r);
 	if (*bi_func_state == 0) {
 	    errlog("READ_BI_FUNC_DATA: Can't read data for %s()\n",
-		   bf_table[f_id].name);
+		   bf_table[f_id].name.c_str());
 	    return 0;
 	}
     } else {
@@ -329,9 +329,9 @@ read_bi_func_data(DbReader& r, Byte f_id, void **bi_func_state, Byte * bi_func_p
 	 * bug described in the Version 1.8.0p4 entry in ChangeLog.txt.
 	 */
 	if (*bi_func_pc == 2 && r.version() == DBV_Float
-	    && strcmp(bf_table[f_id].name, "eval") != 0) {
+	    && strcmp(bf_table[f_id].name.c_str(), "eval") != 0) {
 	    oklog("LOADING: Warning: patching bogus return to `%s()'\n",
-		  bf_table[f_id].name);
+		  bf_table[f_id].name.c_str());
 	    oklog("         (See 1.8.0p4 ChangeLog.txt entry for details.)\n");
 	    *bi_func_pc = 0;
 	}
@@ -376,7 +376,7 @@ make_x_not_found_pack(enum error err, const char *msg, Objid the_object)
 {
     Var missing;
     missing.type = TYPE_STR;
-    missing.v.str = str_ref(msg);
+    missing.v.str = str_dup(msg);
     char *error_msg = nullptr;
     asprintf(&error_msg, "%s: #%" PRIdN ":%s()", unparse_error(err), the_object, msg);
 
@@ -496,7 +496,7 @@ bf_function_info(Var arglist, Byte next, void *vdata, Objid progr)
     unsigned int i;
 
     if (arglist.v.list[0].v.num == 1) {
-	i = number_func_by_name(arglist.v.list[1].v.str);
+	i = number_func_by_name(arglist.v.list[1].v.str.c_str());
 	if (i == FUNC_NOT_FOUND) {
 	    free_var(arglist);
 	    return make_error_pack(E_INVARG);

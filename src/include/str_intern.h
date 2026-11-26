@@ -20,6 +20,8 @@ extern void str_intern_close(void);
 
 /* Make an immutable copy of s.  If there's an intern table open,
    possibly share storage. */
-extern const char *str_intern(const char *s);
+#include "storage.h"
+
+extern Str str_intern(const char *s);
 
 #endif

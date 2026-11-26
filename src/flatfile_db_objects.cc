@@ -520,7 +520,7 @@ FlatFileDatabase::destroy_anonymous_object(AnonObject *obj)
     note_destroyed(o);
 
     free_str(o->name);
-    o->name = nullptr;
+    o->name = Str::null();
 
     /* Update the anonymous object map. */
     Var parent;
@@ -798,19 +798,19 @@ FlatFileDatabase::object_bytes(Var obj)
     Verbdef *v;
 
     count = sizeof(Object) + sizeof(Object *);
-    count += memo_strlen(o->name) + 1;
+    count += o->name.bytes() + 1;
 
     for (i = 0; i < o->nverbdefs; i++) {
 	v = &o->verbdefs[i];
 	count += sizeof(Verbdef);
-	count += memo_strlen(v->name) + 1;
+	count += v->name.bytes() + 1;
 	if (need_program(o, i) && v->program != unloaded_program)
 	    count += program_bytes(v->program);
     }
 
     count += sizeof(Propdef) * o->propdefs.cur_length;
     for (i = 0; i < o->propdefs.cur_length; i++)
-        count += memo_strlen(o->propdefs.l[i].name) + 1;
+        count += o->propdefs.l[i].name.bytes() + 1;
 
     need_propvals(o);
     len = o->nval;
@@ -1030,29 +1030,29 @@ FlatFileDatabase::set_object_owner(Objid oid, Objid owner)
     priv_set_object_owner(objects[oid], owner);
 }
 
-const char *
+Str
 FlatFileDatabase::priv_object_name(Object *o)
 {
     return o->name;
 }
 
 void
-FlatFileDatabase::priv_set_object_name(Object *o, const char *name)
+FlatFileDatabase::priv_set_object_name(Object *o, Str name)
 {
-    if (o->name)
+    if (!o->name.is_null())
         free_str(o->name);
     o->name = name;
     note_changed(o, CH_OBJECT);
 }
 
-const char *
+Str
 FlatFileDatabase::object_name(Objid oid)
 {
     return str_ref(priv_object_name(objects[oid]));
 }
 
 void
-FlatFileDatabase::set_object_name(Objid oid, const char *name)
+FlatFileDatabase::set_object_name(Objid oid, Str name)
 {
     priv_set_object_name(objects[oid], name);
 }
@@ -1560,7 +1560,7 @@ FlatFileDatabase::anon_debug(Var options, Var arguments)
     Var ret = new_list(options.v.list[0].v.num);
 
     for (int x = 1; x <= options.v.list[0].v.num; x++) {
-        const char *option = options.v.list[x].v.str;
+        const char *option = options.v.list[x].v.str.c_str();
         if (strcmp(option, "total_parents") == 0) {
             ret.v.list[x] = Var::new_int(anonymous_objects.size());
         } else if (strcmp(option, "parents") == 0) {

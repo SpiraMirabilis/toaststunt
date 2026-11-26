@@ -579,7 +579,7 @@ bool
 SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 			    std::vector<PendingPropval>& pending)
 {
-    o->name = 0;
+    o->name = Str::null();
     o->verbdefs = 0;
     o->nverbdefs = 0;
     o->propdefs.cur_length = o->propdefs.max_length = 0;
@@ -691,14 +691,14 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	if (n)
 	    o->propdefs.l = (Propdef *) mymalloc(n * sizeof(Propdef), M_PROPDEF);
 	for (int i = 0; i < n; i++) {
-	    const char *name = str_intern(names[i].c_str());
+	    Str name = str_intern(names[i].c_str());
 
 	    o->propdefs.l[i] = priv_new_propdef(name);
 	    free_str(name);
-#define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name, #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) !strcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
 		oklog("DB_WARNING: Property #%lld.%s has a reserved name\n",
-		      (long long) rowid, o->propdefs.l[i].name);
+		      (long long) rowid, o->propdefs.l[i].name.c_str());
 #undef CHECK_PROP_NAME
 	}
     }
@@ -1019,7 +1019,7 @@ SqliteDatabase::fault_value(Object *o, int slot)
 	Stmt s(conn, "SELECT type, value FROM propvals"
 		     " WHERE object = ? AND definer = ? AND name = ?");
 	Object *definer = layout[slot].first;
-	const char *name = definer->propdefs.l[layout[slot].second].name;
+	const char *name = definer->propdefs.l[layout[slot].second].name.c_str();
 
 	s.bind_int(1, rowid);
 	s.bind_int(2, definer == o ? rowid : rowid_of(definer));
@@ -1515,7 +1515,8 @@ SqliteDatabase::load_db(void)
 		    ok = false;
 		    break;
 		}
-		props.push_back(std::make_pair(std::string(list.v.list[i].v.str),
+		props.push_back(std::make_pair(std::string(list.v.list[i].v.str.data(),
+							   list.v.list[i].v.str.bytes()),
 					       var_ref(list.v.list[i + 1])));
 	    }
 	    if (ok)
@@ -1720,10 +1721,10 @@ bin_put(std::string& o, Var v, const Batch& b, int *refs)
 	break;
     case TYPE_STR:
 	{
-	    size_t len = strlen(v.v.str);
+	    size_t len = v.v.str.bytes();
 
 	    put_varint(o, len);
-	    o.append(v.v.str, len);
+	    o.append(v.v.str.data(), len);
 	}
 	break;
     case TYPE_FLOAT:
@@ -1806,7 +1807,7 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	s.bind_int(type_col + 1, v.v.truth ? 1 : 0);
 	break;
     case TYPE_STR:
-	s.bind_blob(type_col + 1, v.v.str, strlen(v.v.str));
+	s.bind_blob(type_col + 1, v.v.str.data(), v.v.str.bytes());
 	break;
     case TYPE_FLOAT:
 	s.bind_double(type_col + 1, v.v.fnum);
@@ -1919,7 +1920,7 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 	auto none = [](Var) -> Objid { return NOTHING; };
 
 	s.bind_int(1, r.id);
-	s.bind_blob(2, r.name, strlen(r.name));
+	s.bind_blob(2, r.name.data(), r.name.bytes());
 	s.bind_int(3, r.flags);
 	s.bind_int(4, r.owner);
 	s.bind_int(5, r.location);
@@ -1938,7 +1939,7 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 
 	s.bind_int(1, r.object);
 	s.bind_int(2, r.idx);
-	s.bind_blob(3, r.names, strlen(r.names));
+	s.bind_blob(3, r.names.data(), r.names.bytes());
 	s.bind_int(4, r.owner);
 	s.bind_int(5, r.flags);
 	s.bind_int(6, r.dobj);
@@ -1958,7 +1959,7 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 
 	s.bind_int(1, r.object);
 	s.bind_int(2, r.idx);
-	s.bind_blob(3, r.name, strlen(r.name));
+	s.bind_blob(3, r.name.data(), r.name.bytes());
 	ok = s.done();
     }
 
@@ -1970,7 +1971,7 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 
 	s.bind_int(1, r.object);
 	s.bind_int(2, r.definer);
-	s.bind_blob(3, r.name, strlen(r.name));
+	s.bind_blob(3, r.name.data(), r.name.bytes());
 	s.bind_int(4, r.owner);
 	s.bind_int(5, r.perms);
 	int refs = bind_value(s, 6, r.value, b);
@@ -1997,11 +1998,11 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 	enc += (char) (TYPE_LIST & TYPE_DB_MASK);
 	put_varint(enc, 2 * r.props.size());
 	for (auto& p : r.props) {
-	    size_t len = strlen(p.first);
+	    size_t len = p.first.bytes();
 
 	    enc += (char) (TYPE_STR & TYPE_DB_MASK);
 	    put_varint(enc, len);
-	    enc.append(p.first, len);
+	    enc.append(p.first.data(), len);
 	    bin_put(enc, p.second, b, &refs);
 	}
 	s.bind_int(1, r.id);

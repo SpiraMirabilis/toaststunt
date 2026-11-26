@@ -110,19 +110,19 @@ free_task_waiting_on_exec(task_waiting_on_exec * tw)
     int i;
 
     if (tw->cmd)
-        free_str(tw->cmd);
+        free((void *) tw->cmd);
     if (tw->args) {
         for (i = 0; tw->args[i]; i++)
-            free_str(tw->args[i]);
+            free((void *) tw->args[i]);
         myfree(tw->args, M_ARRAY);
     }
     if (tw->env) {
         for (i = 0; tw->env[i]; i++)
-            free_str(tw->env[i]);
+            free((void *) tw->env[i]);
         myfree(tw->env, M_ARRAY);
     }
     if (tw->in)
-        free_str(tw->in);
+        free((void *) tw->in);
     close(tw->fout);
     close(tw->ferr);
     network_unregister_fd(tw->fout);
@@ -384,7 +384,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     /* check the path */
-    cmd = arglist.v.list[1].v.list[1].v.str;
+    cmd = arglist.v.list[1].v.list[1].v.str.c_str();
     if (0 == strlen(cmd)) {
         pack = make_raise_pack(E_INVARG, "Invalid path", var_ref(zero));
         goto free_arglist;
@@ -417,24 +417,24 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
         s = new_stream(strlen(exec_subdir) * 2);
     stream_add_string(s, exec_subdir);
     stream_add_string(s, cmd);
-    cmd = str_dup(reset_stream(s));
+    cmd = strdup(reset_stream(s));
 
     /* clean input */
     in = nullptr;
     len = 0;
     if (listlength(arglist) > 1) {
-        if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str, &len)) == nullptr) {
+        if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &len)) == nullptr) {
             pack = make_error_pack(E_INVARG);
             goto free_cmd;
         }
-        in = str_dup(in);
+        in = strdup(in);
     }
 
     /* If there's a length mismatch, it likely means the argument string
        contained ~00. Instead of truncating the string and potentially
        creating a difficult to debug situation, we raise E_INVARG. */
-    if (in && memo_strlen(in) != len) {
-        free_str(in);
+    if (in && strlen(in) != len) {
+        free((void *) in);
         pack = make_error_pack(E_INVARG);
         goto free_cmd;
     }
@@ -458,17 +458,17 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 
     args = (const char **)mymalloc(sizeof(const char *) * i, M_ARRAY);
     FOR_EACH(v, arglist.v.list[1], i, c)
-    args[i - 1] = str_dup(v.v.str);
+    args[i - 1] = strdup(v.v.str.c_str());
     args[i - 1] = nullptr;
 
 
     /* setup the environment variables */
     // Add two to the args so we're guaranteed to always have env[0] for PATH and env[$] for null
     env = (const char **)mymalloc(sizeof(const char *) * ((listlength(arglist) >= 3 ? listlength(arglist.v.list[3]) : 0) + 2), M_ARRAY);
-    env[0] = str_dup("PATH=/bin:/usr/bin");
+    env[0] = strdup("PATH=/bin:/usr/bin");
     if (listlength(arglist) >= 3) {
         FOR_EACH(v, arglist.v.list[3], i, c)
-        env[i] = str_dup(v.v.str);
+        env[i] = strdup(v.v.str.c_str());
         env[i] = nullptr;
     } else {
         env[1] = nullptr;
@@ -487,10 +487,10 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 
 free_in:
     if (in)
-        free_str(in);
+        free((void *) in);
 
 free_cmd:
-    free_str(cmd);
+    free((void *) cmd);
 
 free_arglist:
     free_var(arglist);

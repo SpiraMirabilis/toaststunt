@@ -610,8 +610,8 @@ new_nhandle(const int rfd, const int wfd, const bool outbound, uint16_t listen_p
     h->name = local_hostname;   // already malloced by a get_network* function
     h->client_echo = 1;
     h->source_port = listen_port;
-    h->source_address = str_dup(listen_hostname);
-    h->source_ipaddr = str_dup(listen_ipaddr);
+    h->source_address = strdup(listen_hostname ? listen_hostname : "");   // none if outbound
+    h->source_ipaddr = strdup(listen_ipaddr ? listen_ipaddr : "");
     h->destination_port = local_port;
     h->destination_ipaddr = local_ipaddr;  // malloced by a get_network* function
     h->protocol_family = protocol;
@@ -658,10 +658,10 @@ close_nhandle(nhandle * h)
     free_stream(h->input);
     free_stream(h->command_stream);
     network_close_connection(h->rfd, h->wfd);
-    free_str(h->name);
-    free_str(h->source_address);
-    free_str(h->source_ipaddr);
-    free_str(h->destination_ipaddr);
+    free((void *) h->name);
+    free((void *) h->source_address);
+    free((void *) h->source_ipaddr);
+    free((void *) h->destination_ipaddr);
     pthread_mutex_destroy(h->name_mutex);
     free(h->name_mutex);
 #ifdef USE_TLS
@@ -680,13 +680,13 @@ close_nlistener(nlistener * l)
     if (l->next)
         l->next->prev = l->prev;
     close_listener(l->fd);
-    free_str(l->name);
-    free_str(l->ip_addr);
+    free((void *) l->name);
+    free((void *) l->ip_addr);
 #ifdef USE_TLS
     if (l->tls_certificate_path)
-        free_str(l->tls_certificate_path);
+        free((void *) l->tls_certificate_path);
     if (l->tls_key_path)
-        free_str(l->tls_key_path);
+        free((void *) l->tls_key_path);
 #endif
     myfree(l, M_NETWORK);
 }
@@ -857,7 +857,7 @@ network_accept_connection(int listener_fd, int *read_fd, int *write_fd,
     if (!server_int_option("no_name_lookup", NO_NAME_LOOKUP))
         *name = get_nameinfo((struct sockaddr *)&addr);
     else
-        *name = str_dup(*ip_addr);
+        *name = strdup(*ip_addr);
 
     *port = get_in_port(&addr);
     *protocol = addr.ss_family;
@@ -933,7 +933,7 @@ make_listener(Var desc, int *fd, const char **name, const char **ip_address,
     if (!server_int_option("no_name_lookup", NO_NAME_LOOKUP))
         *name = get_nameinfo((struct sockaddr *)p->ai_addr);
     else
-        *name = str_dup(*ip_address);
+        *name = strdup(*ip_address);
     *port = desc.v.num;
     *fd = s;
 
@@ -972,13 +972,13 @@ static const char *get_ntop(const struct sockaddr_storage *sa)
         case AF_INET:
             char ip4[INET_ADDRSTRLEN];
             inet_ntop(AF_INET, &(((struct sockaddr_in *)sa)->sin_addr), ip4, INET_ADDRSTRLEN);
-            return str_dup(ip4);
+            return strdup(ip4);
         case AF_INET6:
             char ip6[INET6_ADDRSTRLEN];
             inet_ntop(AF_INET6, &(((struct sockaddr_in6 *)sa)->sin6_addr), ip6, INET6_ADDRSTRLEN);
-            return str_dup(ip6);
+            return strdup(ip6);
         default:
-            return str_dup(">>unknown address<<");
+            return strdup(">>unknown address<<");
     }
 }
 
@@ -997,7 +997,7 @@ static const char *get_nameinfo(const struct sockaddr *sa)
         return get_ntop((sockaddr_storage *)sa);
     }
 
-    return str_dup(hostname);
+    return strdup(hostname);
 }
 
 static const char *get_nameinfo_port(const struct sockaddr *sa)
@@ -1010,7 +1010,7 @@ static const char *get_nameinfo_port(const struct sockaddr *sa)
         return nullptr;
     }
 
-    return str_dup(service);
+    return strdup(service);
 }
 
 static const char *get_ipver(const struct sockaddr_storage *sa)
@@ -1074,7 +1074,7 @@ open_connection(Var arglist, int *read_fd, int *write_fd,
              arglist.v.list[2].type != TYPE_INT)
         return make_error_pack(E_TYPE);
 
-    const char *host_name = arglist.v.list[1].v.str;
+    const char *host_name = arglist.v.list[1].v.str.c_str();
     int host_port = arglist.v.list[2].v.num;
 
     memset(&hint, 0, sizeof hint);
@@ -1191,7 +1191,7 @@ open_connection(Var arglist, int *read_fd, int *write_fd,
     if (!server_int_option("no_name_lookup", NO_NAME_LOOKUP))
         *name = get_nameinfo((struct sockaddr *)p->ai_addr);
     else
-        *name = str_dup(*ip_addr);
+        *name = strdup(*ip_addr);
 
     *port = get_in_port((struct sockaddr_storage *)p->ai_addr);
     *protocol = servinfo->ai_family;
@@ -1302,8 +1302,8 @@ network_make_listener(server_listener sl, Var desc, network_listener * nl,
         nl->ptr = listener = (nlistener *) mymalloc(sizeof(nlistener), M_NETWORK);
         listener->fd = fd;
         listener->slistener = sl;
-        listener->name = str_dup(*name);
-        listener->ip_addr = str_dup(*ip_address);
+        listener->name = strdup(*name);
+        listener->ip_addr = strdup(*ip_address);
         listener->port = *port;
 #ifdef USE_TLS
         listener->use_tls = use_tls;
@@ -1496,15 +1496,15 @@ rewrite_connection_name(const network_handle nh, const char *destination, const 
         if (!server_int_option("no_name_lookup", NO_NAME_LOOKUP))
             nameinfo = get_nameinfo(address->ai_addr);
         else
-            nameinfo = str_dup(ip_addr);
+            nameinfo = strdup(ip_addr);
 
         freeaddrinfo(address);
 
         nhandle *h = (nhandle *) nh.ptr;
         pthread_mutex_lock(h->name_mutex);
-        free_str(h->name);
+        free((void *) h->name);
         h->name = nameinfo;
-        free_str(h->destination_ipaddr);
+        free((void *) h->destination_ipaddr);
         h->destination_ipaddr = ip_addr;
         h->source_port = atoi(source_port);
         pthread_mutex_unlock(h->name_mutex);
@@ -1519,8 +1519,8 @@ network_name_lookup_rewrite(const Objid obj, const char *name, const network_han
 
     pthread_mutex_lock(h->name_mutex);
     applog(LOG_INFO3, "NAME_LOOKUP: connection_name for #%" PRIdN " changed from `%s` to `%s`\n", obj, h->name, name);
-    free_str(h->name);
-    h->name = str_dup(name);
+    free((void *) h->name);
+    h->name = strdup(name);
     pthread_mutex_unlock(h->name_mutex);
 
     return 0;
@@ -1578,13 +1578,13 @@ network_connection_name(const network_handle nh)
 }
 
 int
-lookup_network_connection_name(const network_handle nh, const char **name)
+lookup_network_connection_name(const network_handle nh, Str *name)
 {
     const nhandle *h = (nhandle *) nh.ptr;
     int retval = 0;
 
     pthread_mutex_lock(h->name_mutex);
-    const char *ipaddr_copy = str_dup(h->destination_ipaddr);
+    const char *ipaddr_copy = strdup(h->destination_ipaddr);
     pthread_mutex_unlock(h->name_mutex);
 
     struct addrinfo *address = 0;
@@ -1597,10 +1597,13 @@ lookup_network_connection_name(const network_handle nh, const char **name)
         pthread_mutex_unlock(h->name_mutex);
         retval = -1;
     } else {
-        *name = get_nameinfo(address->ai_addr);
+        const char *nameinfo = get_nameinfo(address->ai_addr);
+
+        *name = str_dup(nameinfo);
+        free((void *) nameinfo);
     }
 
-    free_str(ipaddr_copy);
+    free((void *) ipaddr_copy);
 
     if (address)
         freeaddrinfo(address);

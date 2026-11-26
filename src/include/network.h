@@ -284,7 +284,7 @@ extern const char *network_connection_name(network_handle nh);
 				 * into the phrase 'Connection accepted: %s'.
 				 */
 
-extern int lookup_network_connection_name(const network_handle nh, const char **name);
+extern int lookup_network_connection_name(const network_handle nh, Str *name);
 				/* Similar to network_connection_name, except this function
 				   will perform a DNS name lookup and fallback to the
 				   stored value if it fails. Returns 0 if the DNS lookup

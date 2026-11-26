@@ -44,7 +44,7 @@
 typedef struct Verbdef Verbdef;
 
 struct Verbdef {
-    const char *name;
+    Str name;
     Program *program;		/* null if the verb has no program; may be
 				 * FlatFileDatabase::unloaded_program */
     Objid owner;
@@ -61,7 +61,7 @@ typedef struct Proplist Proplist;
 typedef struct Propdef Propdef;
 
 struct Propdef {
-    const char *name;
+    Str name;
     int hash;
 };
 
@@ -97,7 +97,7 @@ typedef struct Object {
     Proplist propdefs;
     Objid id;
     Objid owner;
-    const char *name;
+    Str name;
     Pval *propval;
     Verbdef *verbdefs;		/* array of `nverbdefs' verbs, in order */
     int nverbdefs;
@@ -147,7 +147,7 @@ typedef struct Object4 {
     Objid parent;
     Objid child;
     Objid sibling;
-    const char *name;
+    Str name;
     int flags;
     Verbdef *verbdefs;
     int nverbdefs;
@@ -198,8 +198,8 @@ public:
     Var object_children2(Var obj) override;
     Objid object_owner(Objid oid) override;
     void set_object_owner(Objid oid, Objid owner) override;
-    const char *object_name(Objid oid) override;
-    void set_object_name(Objid oid, const char *name) override;
+    Str object_name(Objid oid) override;
+    void set_object_name(Objid oid, Str name) override;
     Var object_parents(Objid oid) override;
     Var object_children(Objid oid) override;
     int next_child(Objid oid, Var *ret) override;
@@ -221,8 +221,8 @@ public:
     int object_isa(Var object, Var parent) override;
     void *waif_propdefs(Objid oid) override;
     void set_waif_propdefs(Objid oid, void *wpd) override;
-    int add_propdef(Var obj, const char *pname, Var value, Objid owner, unsigned flags) override;
-    int rename_propdef(Var obj, const char *old, const char *_new) override;
+    int add_propdef(Var obj, Str pname, Var value, Objid owner, unsigned flags) override;
+    int rename_propdef(Var obj, const char *old, Str _new) override;
     int delete_propdef(Var obj, const char *pname) override;
     Var all_propdef_names(Var obj) override;
     void for_each_propval(Var obj, const std::function<void(Var)>& f) override;
@@ -235,15 +235,15 @@ public:
     void set_property_flags(const PropRef& h, unsigned flags) override;
     int property_allows(const PropRef& h, Objid progr, db_prop_flag flag) override;
     int is_property_defined_on(const PropRef& h, Var obj) override;
-    int add_verb(Var obj, const char *vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
+    int add_verb(Var obj, Str vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
     Var all_verb_names(Var obj) override;
     int set_dump_format(const char *format) override;
     std::optional<VerbRef> find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
     std::optional<VerbRef> find_callable_verb(Var recv, const char *verb) override;
     std::optional<VerbRef> find_defined_verb(Var obj, const char *vname, int allow_numbers) override;
     std::optional<VerbRef> find_indexed_verb(Var obj, unsigned index) override;
-    const char *verb_names(const VerbRef& vr) override;
-    void set_verb_names(const VerbRef& vr, const char *names) override;
+    Str verb_names(const VerbRef& vr) override;
+    void set_verb_names(const VerbRef& vr, Str names) override;
     Objid verb_owner(const VerbRef& vr) override;
     void set_verb_owner(const VerbRef& vr, Objid owner) override;
     unsigned verb_flags(const VerbRef& vr) override;
@@ -409,7 +409,7 @@ protected:
     struct vc_entry {
 	unsigned int hash;
 	Object *object;		/* first parent with verbs */
-	char *verbname;
+	Str verbname;
 	Object *definer;	/* null and */
 	int index;		/* -1 for a negative entry */
 	vc_entry *next;
@@ -456,8 +456,8 @@ protected:
     int anon_valid(Object *o);
     Objid priv_object_owner(Object *o);
     void priv_set_object_owner(Object *o, Objid owner);
-    const char *priv_object_name(Object *o);
-    void priv_set_object_name(Object *o, const char *name);
+    Str priv_object_name(Object *o);
+    void priv_set_object_name(Object *o, Str name);
     Var priv_object_parents(Object *o);
     Var priv_object_children(Object *o);
     int check_for_duplicates(Var list);
@@ -490,7 +490,7 @@ protected:
     static AnonObject *as_anon(Object *o) { return static_cast<AnonObject *>(o); }
 
     /* properties (flatfile_db_properties.cc) */
-    Propdef priv_new_propdef(const char *name);
+    Propdef priv_new_propdef(Str name);
     int properties_offset(Var target, Var _this);
     int property_defined_at(const char *pname, int phash, Object *o);
     int property_defined_at_or_below(const char *pname, int phash, Object *o,
@@ -499,7 +499,7 @@ protected:
     void insert_prop2(Var obj, int pos, Pval pval);
     void insert_prop(Objid oid, int pos, Pval pval);
     void insert_prop_recursively(Objid root, int prop_pos, Pval pv);
-    void rename_waif_prop_recursively(Var root, const char *old, const char *_new);
+    void rename_waif_prop_recursively(Var root, Str old, Str _new);
     void remove_prop2(Var obj, int pos);
     void remove_prop(Objid oid, int pos);
     void remove_prop_recursively(Objid root, int prop_pos);

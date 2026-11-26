@@ -126,7 +126,7 @@ static void deallocate_handle(int handle, bool shutdown)
 
     sqlite3_close(conn->id);
     if (conn->path != nullptr)
-        free_str(conn->path);
+        free(conn->path);
     if (!shutdown) {
         free(conn);
         sqlite_connections.erase(handle);
@@ -225,7 +225,7 @@ bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
         return make_raise_pack(E_QUOTA, "Too many database connections open.", var_ref(zero));
     }
 
-    const char *unresolved_path = arglist.v.list[1].v.str;
+    const char *unresolved_path = arglist.v.list[1].v.str.c_str();
     const char *path = nullptr;
     int dup_check = -1;
 
@@ -276,7 +276,7 @@ bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
 #ifdef PCRE2_FOUND
         sqlite3_create_function(handle->id, "REGEXP", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, &sqlite_regexp, nullptr, nullptr);
 #endif
-        handle->path = str_dup(path);
+        handle->path = strdup(path);
         Var r;
         r.type = TYPE_INT;
         r.v.num = index;
@@ -369,7 +369,7 @@ static void sqlite_thread_cleanup(void *extra_data)
 static void sqlite_execute_thread_callback(Var args, Var *r, void *extra_data)
 {
     sqlite_conn *handle = (sqlite_conn*)extra_data;
-    const char *query = args.v.list[2].v.str;
+    const char *query = args.v.list[2].v.str.c_str();
     sqlite3_stmt *stmt;
 
     int rc = sqlite3_prepare_v2(handle->id, query, -1, &stmt, nullptr);
@@ -388,7 +388,7 @@ static void sqlite_execute_thread_callback(Var args, Var *r, void *extra_data)
         switch (args.v.list[3].v.list[x].type)
         {
             case TYPE_STR:
-                sqlite3_bind_text(stmt, x, args.v.list[3].v.list[x].v.str, -1, nullptr);
+                sqlite3_bind_text(stmt, x, args.v.list[3].v.list[x].v.str.c_str(), -1, nullptr);
                 break;
             case TYPE_INT:
                 sqlite3_bind_int(stmt, x, args.v.list[3].v.list[x].v.num);
@@ -485,7 +485,7 @@ bf_sqlite_execute(Var arglist, Byte next, void *vdata, Objid progr)
 static void sqlite_query_thread_callback(Var args, Var *r, void *extra_data)
 {
     sqlite_conn *handle = (sqlite_conn*)extra_data;
-    const char *query = args.v.list[2].v.str;
+    const char *query = args.v.list[2].v.str.c_str();
     char *err_msg = nullptr;
 
     sqlite_result *thread_handle = (sqlite_result*)mymalloc(sizeof(sqlite_result), M_STRUCT);
@@ -601,7 +601,7 @@ bf_sqlite_limit(Var arglist, Byte next, void *vdata, Objid progr)
     int new_value = arglist.v.list[3].v.num;
 
     if (arglist.v.list[2].type == TYPE_STR) {
-        const char *player_category = arglist.v.list[2].v.str;
+        const char *player_category = arglist.v.list[2].v.str.c_str();
         for (auto category_name : categories)
             if (!strcmp(player_category, category_name.str)) {
                 category = category_name.value;
