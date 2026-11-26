@@ -19,6 +19,9 @@
  * Routines for initializing, loading, dumping, and shutting down the database
  *****************************************************************************/
 
+#include <unordered_set>
+#include <utility>
+
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -660,11 +663,44 @@ FlatFileDatabase::ng_validate_hierarchies()
         return 0;
 
     oklog("VALIDATE: Phase 3: Check for inconsistencies ...\n");
+
+    /* Which objects are in which contents and children lists, so that
+     * checking a member takes constant time however long the list.
+     */
+    struct PairHash {
+	size_t operator()(const std::pair<Objid, Objid>& p) const {
+	    return std::hash<Objid>()(p.first) * 1000003u
+		   ^ std::hash<Objid>()(p.second);
+	}
+    };
+    std::unordered_set<std::pair<Objid, Objid>, PairHash> in_contents,
+							   in_children;
+    auto key = [](Objid holder, Objid member) {
+	return std::make_pair(holder, member);
+    };
+    for (oid = 0; oid < size; oid++) {
+	Object *o = priv_find_object(oid);
+	Var tmp;
+
+	if (!o)
+	    continue;
+	FOR_EACH(tmp, o->contents, i, c)
+	    in_contents.insert(key(oid, tmp.v.obj));
+	FOR_EACH(tmp, o->children, i, c)
+	    in_children.insert(key(oid, tmp.v.obj));
+    }
+
+    auto listed = [&](const decltype(in_contents) *set, Objid holder,
+		      Var list, Var obj) -> bool {
+	return set ? set->count(key(holder, obj.v.obj)) > 0
+		   : ismember(obj, list, 1) > 0;
+    };
+
     for (oid = 0, log_oid = PROGRESS_INTERVAL; oid < size; oid++) {
         Object *o = priv_find_object(oid);
         MAYBE_LOG_PROGRESS;
         if (o) {
-#       define CHECK(up, up_name, down, down_name)          \
+#       define CHECK(up, up_name, down, down_name, down_set)          \
     {                               \
         Var tmp, t1, t2, obj;                   \
         obj.type = TYPE_OBJ;                    \
@@ -674,7 +710,7 @@ FlatFileDatabase::ng_validate_hierarchies()
             if (tmp.v.obj != NOTHING) {             \
                 Object *otmp = priv_find_object(tmp.v.obj);   \
                 t2 = enlist_var(var_ref(otmp->down));       \
-                if (ismember(obj, t2, 1)) {         \
+                if (listed(down_set, otmp->id, t2, obj)) {    \
                     free_var(t2);               \
                     continue;                   \
                 }                       \
@@ -690,10 +726,10 @@ FlatFileDatabase::ng_validate_hierarchies()
         free_var(t1);                       \
     }
 
-            CHECK(location, "location", contents, "contents");
-            CHECK(contents, "content", location, "location");
-            CHECK(parents, "parent", children, "children");
-            CHECK(children, "child", parents, "parents");
+            CHECK(location, "location", contents, "contents", &in_contents);
+            CHECK(contents, "content", location, "location", nullptr);
+            CHECK(parents, "parent", children, "children", &in_children);
+            CHECK(children, "child", parents, "parents", nullptr);
 
 #       undef CHECK
         }
