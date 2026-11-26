@@ -463,7 +463,7 @@ FlatFileDatabase::v4_validate_hierarchies(void)
 
     if (fixed_nexts != 0)
         errlog("VALIDATE: Fixed %" PRIdN " should-be-null next pointer(s) ...\n",
-               fixed_nexts);
+               (Num) fixed_nexts);
 
     oklog("VALIDATE: Phase 2: Check for cycles ...\n");
     for (oid = 0, log_oid = PROGRESS_INTERVAL; oid < size; oid++) {
@@ -612,7 +612,7 @@ FlatFileDatabase::ng_validate_hierarchies()
                 if (tmp.v.obj != NOTHING            \
                         && !priv_find_object(tmp.v.obj)) {    \
                     errlog("VALIDATE: #%" PRIdN ".%s = #%" PRIdN " <invalid> ... removed.\n", \
-                           oid, name, tmp);         \
+                           oid, name, tmp.v.obj);         \
                     o->field = setremove(o->field, tmp);    \
                 }                       \
             }                           \
@@ -1091,7 +1091,7 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 
         w.printf("%" PRIdN "\n", (Num) nprogs);
 
-        oklog("%s: Writing %" PRIdN " MOO verb programs ...\n", reason, nprogs);
+        oklog("%s: Writing %" PRIdN " MOO verb programs ...\n", reason, (Num) nprogs);
         for (i = 0, oid = 0; oid <= max_oid; oid++) {
             if (valid(oid)) {
                 Object *o = priv_find_object(oid);
@@ -1106,7 +1106,7 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
                             w.write_program(v->program);
                         if (++i % 5000 == 0 || i == nprogs)
                             oklog("%s: Done writing %" PRIdN " verb programs ...\n",
-                                  reason, i);
+                                  reason, (Num) i);
                     }
                     vcount++;
                 }
@@ -1134,14 +1134,14 @@ FlatFileDatabase::dump_database(Dump_Reason reason)
 
 retryDumping:
 
-    stream_printf(s, "%s.#%" PRIdN "#", dump_db_name, dump_generation);
+    stream_printf(s, "%s.#%" PRIdN "#", dump_db_name, (Num) dump_generation);
     remove(reset_stream(s));    /* Remove previous checkpoint */
 
     if (reason == DUMP_PANIC)
         stream_printf(s, "%s.PANIC", dump_db_name);
     else {
         dump_generation++;
-        stream_printf(s, "%s.#%" PRIdN "#", dump_db_name, dump_generation);
+        stream_printf(s, "%s.#%" PRIdN "#", dump_db_name, (Num) dump_generation);
     }
     temp_name = reset_stream(s);
 

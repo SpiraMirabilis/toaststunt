@@ -394,7 +394,7 @@ process_telnet_byte(nhandle *h, Stream *input_stream, Stream *oob_stream, unsign
     #define TN_SB   250
         if (stream_length(h->command_stream) >= MAX_LINE_BYTES) {
         errlog("Connection `%s` exceeded MAX_LINE_BYTES in telnet command! (%" PRIdN " /%" PRIdN ")\n", 
-               h->name, stream_length(h->command_stream), MAX_LINE_BYTES);
+               h->name, (Num) stream_length(h->command_stream), (Num) MAX_LINE_BYTES);
         return 0;  // Signal connection should be closed
     }
 
@@ -475,7 +475,7 @@ pull_input(nhandle * h)
 
     if (stream_length(s) >= MAX_LINE_BYTES) {
         errlog("Connection `%s` closed for exceeding MAX_LINE_BYTES! (%" PRIdN " /%" PRIdN ")\n", h->name,
-               stream_length(s), MAX_LINE_BYTES);
+               (Num) stream_length(s), (Num) MAX_LINE_BYTES);
         return 0;
     }
 

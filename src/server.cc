@@ -738,7 +738,7 @@ write_values_pending_finalization(DbWriter& w)
         if (x.second == false)
             pending_waif_count++;
     
-    w.printf("%" PRIdN " values pending finalization\n", pending_count + pending_waif_count);
+    w.printf("%" PRIdN " values pending finalization\n", (Num) (pending_count + pending_waif_count));
 
     struct pending_recycle *head = pending_head;
 
@@ -1883,7 +1883,7 @@ write_active_connections(DbWriter& w)
     for (h = all_shandles; h; h = h->next)
         count++;
 
-    w.printf("%" PRIdN " active connections with listeners\n", count);
+    w.printf("%" PRIdN " active connections with listeners\n", (Num) count);
 
     for (h = all_shandles; h; h = h->next)
         w.printf("%" PRIdN " %" PRIdN "\n", h->player, h->listener);
@@ -2331,13 +2331,13 @@ main(int argc, char **argv)
     enum PortType {PORT_STANDARD = 0, PORT_TLS};
     enum IPProtocol {PROTO_IPv4 = 0, PROTO_IPv6};
 
-    applog(LOG_INFO1, "STARTING: Version %s (%" PRIdN "-bit) of the ToastStunt/LambdaMOO server\n", server_version, SERVER_BITS);
+    applog(LOG_INFO1, "STARTING: Version %s (%" PRIdN "-bit) of the ToastStunt/LambdaMOO server\n", server_version, (Num) SERVER_BITS);
     applog(LOG_INFO1, "          (Task timeouts measured in %s seconds.)\n",
            virtual_timer_available() ? "server CPU" : "wall-clock");
 #ifdef JEMALLOC_FOUND
     applog(LOG_INFO1, "          (Using jemalloc)\n");
 #endif
-    applog(LOG_INFO1, "          (Process id %" PRIdN ")\n", parent_pid);
+    applog(LOG_INFO1, "          (Process id %" PRIdN ")\n", (Num) parent_pid);
     if (waif_conversion_type != _TYPE_WAIF)
         applog(LOG_WARNING, "(Using type '%i' for waifs; will convert to '%i' at next checkpoint)\n", waif_conversion_type, _TYPE_WAIF);
     if (clear_last_move)

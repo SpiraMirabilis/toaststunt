@@ -175,7 +175,7 @@ print_error_backtrace(const char *msg, void (*output) (const char *))
         }
 
         stream_printf(str, ", line %" PRIdN,
-                      find_line_number(activ_stack[t].prog,
+                      (Num) find_line_number(activ_stack[t].prog,
                                        (t == 0 ? root_activ_vector
                                         : MAIN_VECTOR),
                                        activ_stack[t].error_pc));
@@ -2602,7 +2602,7 @@ else if (obj.type == TYPE_##t1) {           \
 
                         marker = POP();
                         if (marker.type != TYPE_CATCH) {
-                            errlog("Marker is type %i with value %i\n", marker.type, marker.v.num);
+                            errlog("Marker is type %i with value %" PRIdN "\n", marker.type, marker.v.num);
                             panic_moo("Stack marker is not TYPE_CATCH!");
                         }
                         for (i = 0; i < marker.v.num; i++) {
