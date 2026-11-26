@@ -35,6 +35,7 @@
 #include <unistd.h>         /* close() */
 #include <netinet/tcp.h>
 #include <atomic>
+#include <string>
 #include <vector>
 
 #include "options.h"
@@ -46,6 +47,7 @@
 #include "server.h"
 #include "storage.h"
 #include "timers.h"
+#include "utf8.h"
 #include "utils.h"
 #include "map.h"
 
@@ -115,6 +117,8 @@ typedef struct nhandle {
     TelnetState telnet_state;
     Stream *command_stream;    // Accumulates telnet command currently being processed
     unsigned char telnet_cmd;  // Current command byte being processed
+    int encoding;              // enum text_encoding (utf8.h) of text in and out
+    TextDecoder decoder;       // a character arriving byte by byte
 
 #ifdef USE_TLS
     SSL *tls;                               // TLS context; not TLS if null
@@ -404,7 +408,17 @@ process_telnet_byte(nhandle *h, Stream *input_stream, Stream *oob_stream, unsign
                 h->telnet_state = TELNET_STATE_IAC;
                 reset_stream(h->command_stream);
                 stream_add_char(h->command_stream, c);
+            } else if (c >= 0x80) {
+                /* part of a character, in the connection's encoding;
+                 * what is not valid in it is dropped */
+                char out[4];
+                int n = text_decode_high_byte(h->encoding, &h->decoder, c, out);
+
+                if (n)
+                    stream_add_bytes(input_stream, out, n);
+                h->last_input_was_CR = false;
             } else {
+                text_decoder_reset(&h->decoder);
                 if (isgraph(c) || c == ' ' || c == '\t')
                     stream_add_char(input_stream, c);
 #ifdef INPUT_APPLY_BACKSPACE
@@ -420,6 +434,13 @@ process_telnet_byte(nhandle *h, Stream *input_stream, Stream *oob_stream, unsign
         case TELNET_STATE_IAC:
             stream_add_char(h->command_stream, c);
             if (c == TN_IAC) {
+                /* IAC IAC is the data byte 0xFF: U+00FF in Latin-1, and
+                 * never part of a character in UTF-8 */
+                char out[4];
+                int n = text_decode_high_byte(h->encoding, &h->decoder, c, out);
+
+                if (n)
+                    stream_add_bytes(input_stream, out, n);
                 h->telnet_state = TELNET_STATE_NORMAL;
             } else {
                 h->telnet_cmd = c;
@@ -607,6 +628,8 @@ new_nhandle(const int rfd, const int wfd, const bool outbound, uint16_t listen_p
     h->output_lines_flushed = 0;
     h->outbound = outbound;
     h->binary = false;
+    h->encoding = ENC_UTF8;
+    text_decoder_reset(&h->decoder);
     h->name = local_hostname;   // already malloced by a get_network* function
     h->client_echo = 1;
     h->source_port = listen_port;
@@ -1403,6 +1426,13 @@ enqueue_output(network_handle nh, const char *line, int line_length, int add_eol
 int
 network_send_line(network_handle nh, StrView line, int flush_ok, bool send_newline)
 {
+    nhandle *h = (nhandle *) nh.ptr;
+    std::string converted;
+
+    if (h->encoding != ENC_UTF8
+        && text_encode(h->encoding, line.p, line.len, converted))
+        return enqueue_output(nh, converted.data(), converted.size(),
+                              send_newline, flush_ok);
     return enqueue_output(nh, line.p, line.len, send_newline, flush_ok);
 }
 
@@ -1728,6 +1758,24 @@ network_set_connection_binary(network_handle nh, bool do_binary)
     nhandle *h = (nhandle *) nh.ptr;
 
     h->binary = do_binary;
+    text_decoder_reset(&h->decoder);
+}
+
+void
+network_set_connection_encoding(network_handle nh, int encoding)
+{
+    nhandle *h = (nhandle *) nh.ptr;
+
+    h->encoding = encoding;
+    text_decoder_reset(&h->decoder);
+}
+
+int
+network_connection_encoding(network_handle nh)
+{
+    nhandle *h = (nhandle *) nh.ptr;
+
+    return h->encoding;
 }
 
 #define NETWORK_CO_TABLE(DEFINE, nh, value, _)                  \
