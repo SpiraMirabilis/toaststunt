@@ -237,6 +237,7 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
     pval.var = value;
     pval.owner = owner;
     pval.perms = flags;
+    pval.cache = 0;
 
     /* anonymous objects can't have children */
     if (TYPE_OBJ == obj.type)
@@ -519,7 +520,7 @@ FlatFileDatabase::pval_of(const PropRef& r, const char *who)
     Object *o = (r.built_in || r.slot < 0) ? 0 : priv_dereference(r.target);
 
     if (o)
-	need_propvals(o);
+	need_slots(o);
     if (!o || (unsigned) r.slot >= o->nval) {
 	Stream *s = new_stream(100);
 
@@ -621,7 +622,7 @@ done:
     h.slot = slot;
 
     if (value) {
-	need_propvals(o);
+	need_slots(o);
 	Pval *prop = o->propval + slot;
 
 	while (prop->var.type == TYPE_CLEAR) {
@@ -638,16 +639,17 @@ done:
 		    if ((offset = properties_offset(Var::new_obj(definer->id), parent)) > -1)
 			break;
 		o = priv_find_object(parent.v.obj);
-		need_propvals(o);
+		need_slots(o);
 		prop = o->propval + offset + i;
 	    }
 	    else if (TYPE_OBJ == o->parents.type && NOTHING != o->parents.v.obj) {
 		int offset = properties_offset(Var::new_obj(definer->id), o->parents);
 		o = priv_find_object(o->parents.v.obj);
-		need_propvals(o);
+		need_slots(o);
 		prop = o->propval + offset + i;
 	    }
 	}
+	need_value(o, prop - o->propval);
 	*value = var_ref(prop->var);
     }
 
@@ -667,8 +669,12 @@ FlatFileDatabase::property_value(const PropRef& h)
 
     if (h.built_in)
 	get_bi_value(priv_dereference(h.target), h.built_in, &value);
-    else
-	value = var_ref(pval_of(h, "DB_PROPERTY_VALUE")->var);
+    else {
+	Pval *prop = pval_of(h, "DB_PROPERTY_VALUE");
+
+	need_value(priv_dereference(h.target), h.slot);
+	value = var_ref(prop->var);
+    }
 
     return value;
 }
@@ -678,10 +684,14 @@ FlatFileDatabase::set_property_value(const PropRef& h, Var value)
 {
     if (!h.built_in) {
 	Pval *prop = pval_of(h, "DB_SET_PROPERTY_VALUE");
+	Object *o = priv_dereference(h.target);
 
-	free_var(prop->var);
+	if (prop->var.type == TYPE_UNLOADED)	/* no need to load it */
+	    o->unloaded_values--;
+	else
+	    free_var(prop->var);
 	prop->var = value;
-	note_changed_slot(priv_dereference(h.target), h.slot);
+	note_changed_slot(o, h.slot);
     } else {
 	Object *o = priv_dereference(h.target);
 	db_object_flag flag;
@@ -754,6 +764,8 @@ FlatFileDatabase::set_property_owner(const PropRef& h, Objid oid)
     else {
 	Pval *prop = pval_of(h, __func__);
 
+	/* The value is written along with it. */
+	need_value(priv_dereference(h.target), h.slot);
 	prop->owner = oid;
 	note_changed_slot(priv_dereference(h.target), h.slot);
     }
@@ -780,6 +792,8 @@ FlatFileDatabase::set_property_flags(const PropRef& h, unsigned flags)
     else {
 	Pval *prop = pval_of(h, __func__);
 
+	/* The value is written along with them. */
+	need_value(priv_dereference(h.target), h.slot);
 	prop->perms = flags;
 	note_changed_slot(priv_dereference(h.target), h.slot);
     }
@@ -1032,6 +1046,7 @@ FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancest
                 int o1 = old_offsets[l - 1];
                 int o2 = old_offsets[l];
                 for (x = o1; x < o2; x++, n1++) {
+                    new_propval[n1].cache = 0;
                     if (nullptr == me->propval || x < 0 || x >= have) {
                         new_propval[n1].var = clear;
                         new_propval[n1].owner = me->owner;
@@ -1065,6 +1080,7 @@ FlatFileDatabase::relayout_properties(Var obj, Var old_ancestors, Var new_ancest
                     need_propvals(po);
                 for (x = 0; n1 < n2; x++, n1++) {
                     new_propval[n1].var = clear;
+                    new_propval[n1].cache = 0;
                     if (nullptr == po || nullptr == po->propval || poffset < 0
                             || poffset + x < 0 || poffset + x >= (int)po->nval) {
                         new_propval[n1].owner = me->owner;
