@@ -14,7 +14,8 @@
  *   objects(id, ...)            one row per object; id < 0 is the
  *                               anonymous object number -id
  *   propdefs(object, idx, name)
- *   verbs(object, idx, ...)     with the (decompiled) source code
+ *   verbs(object, idx, ...)     with the code as written, or the listing
+ *                               rebuilt from the program (`written')
  *   propvals(object, definer, name, owner, perms, type, value, has_anon,
  *            has_waif)
  *   waifs(id, class, owner, props)

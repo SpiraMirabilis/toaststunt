@@ -1,6 +1,6 @@
 # SQLite client built-ins
 
-MOO code can keep data in SQLite databases of its own, in the FileIO directory (`files/`). The functions are for wizards only. `sqlite_query()`, `sqlite_execute()`, `sqlite_prepare()` and `sqlite_next_row()` run in a background thread, unless threading is off for the task; the others return at once.
+MOO code can keep data in SQLite databases of its own, in the FileIO directory (`files/`). (This has nothing to do with the server's own database, which can also be kept in SQLite; see [database.md](database.md).) The functions are for wizards only. `sqlite_query()`, `sqlite_execute()`, `sqlite_prepare()` and `sqlite_next_row()` run in a background thread, unless threading is off for the task; the others return at once.
 
 | Function | Result |
 |---|---|

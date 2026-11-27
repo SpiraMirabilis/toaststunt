@@ -18,7 +18,8 @@ ToastStunt is a network accessible, multi-user, programmable, interactive system
 
 ## Features
 
-- SQLite (see [sqlite.md](Features/sqlite.md))
+- The database as a text, JSONL or SQLite file; an SQLite database saves only what changed and need not fit in memory (see [database.md](Features/database.md))
+- SQLite client built-ins (see [sqlite.md](Features/sqlite.md))
 - MySQL / MariaDB client built-ins (optional; see [mysql.md](Features/mysql.md))
 - Unicode strings, connection and file encodings, and a bytes type (see [unicode.md](Features/unicode.md))
 - Verbs keep their code as it was written, comments included, with line numbers of that text (see [verb_source.md](Features/verb_source.md))
@@ -127,6 +128,9 @@ There are a few build options available to developers:
 | LeakCheck    | Minimal optimizations enabled, debug enabled, and address sanitizer enabled. |
 
 To change the build, use: `cmake -DCMAKE_BUILD_TYPE=BuildNameHere ../`
+
+### Optional libraries
+The SQLite library is needed for the SQLite database backend and the `sqlite_*()` built-ins; without it, both are left out. The MySQL or MariaDB client library (`libmysqlclient-dev` or `libmariadb-dev` on Debian/Ubuntu) is needed for the `mysql_*()` built-ins, which are left out without it. To leave them out even when the library is installed, use `cmake -DWITH_MYSQL=OFF ../`.
 
 ### Login screen not showing
 Due to the way proxy detection works in versions of the server prior to 2.7.1_22, if you're connecting to your MOO from localhost, you won't see the login screen. This is a minor inconvenience and shouldn't affect your ability to actually use your MOO. However, if it bothers you, you can disable HAProxy rewriting:

@@ -38,15 +38,15 @@
  *   {"t":"object","id":N,"name":S,"flags":N,"owner":N,
  *    "location":V,"last_move":V,"contents":V,"parents":V,"children":V,
  *    "verbs":[{"names":S,"owner":N,"flags":N,"dobj":N,"prep":N,"iobj":N,
- *              "code":[S,...] | null}, ...],
+ *              "code":[S,...] | "source":[S,...] | "code":null}, ...],
  *    "propdefs":[S,...],
  *    "propvals":[{"definer":V,"name":S,"value":V,"owner":N,"perms":N},...]}
  *
  * Property values are identified by (definer, name) rather than by their
  * position in the object's value array, so they map directly onto a
  * relational schema; the loader recomputes positions once the whole
- * hierarchy is known.  Verb code is the decompiled source, one string per
- * line.
+ * hierarchy is known.  Verb code is one string per line: "source" is the
+ * text as it was written, "code" the listing rebuilt from the program.
  *
  * Values (V): integers are JSON integers, strings are JSON strings (or
  * {"bytes":"<base64>"} if not valid UTF-8), lists are JSON arrays, and

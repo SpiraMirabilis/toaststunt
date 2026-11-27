@@ -5,6 +5,43 @@
 - Fixed + on lists ignoring max_list_value_bytes.
 - Fixed a crash when using a list or string range with indices larger than 32 bits.
 - `parse_json()` and the parse option in `curl()` now reject JSON objects with duplicate keys instead of silently keeping the first value. This includes keys that differ only in case or become identical after decoding escapes or embedded types.
+- Fixed `sqlite_execute()` cutting integer parameters to 32 bits and binding NULL for parameter types it did not know. Integers are bound as 64 bits, bytes as BLOBs, booleans as 1 and 0, and E_NONE as NULL; any other value raises `E_TYPE`. A parameter the statement has no place for is reported instead of ignored.
+- Fixed `sqlite_execute()` reading every value as text and guessing its type, so that text such as "123" came back as an integer and a BLOB was cut at its first NUL. Values now come back by their SQLite type (see the compatibility warnings).
+- `sqlite_query()` returns NULL as `E_NONE` instead of the string "NULL".
+- Fixed a use-after-free when `sqlite_open()` fails.
+- `sqlite_open()` and `sqlite_delete()` refuse the server's own database and the files next to it, under any name. ATTACH, DETACH and VACUUM INTO are refused, as they reach files outside the FileIO directory.
+- Results of the `sqlite_*()` functions obey `max_list_value_bytes` and `max_string_concat`.
+- Fixed emergency mode spinning forever at the end of its input (`moo -e ... < /dev/null`). End of input is `quit` again.
+
+### New Features
+#### Database
+- The database can be kept in SQLite. The server then saves only what changed, about once a second, from a background thread, so a checkpoint no longer forks the server and a crash loses only the last second or so. Property values and verb programs are read when first used and can be dropped again under a memory limit (`$server_options.sqlite_cache_mb`) or after an idle time (`$server_options.sqlite_cache_seconds`), so the database need not fit in memory.
+- The database can also be written as JSONL, one JSON object per line.
+- `-S` (`--sqlite`), `-J` (`--jsonl`) and `-T` (`--text`) choose the format of the output database; the input format is detected. See [database.md](Features/database.md).
+
+#### Language
+- Strings are Unicode text: `length()`, indexes, ranges and the positions built-ins take and return count characters. String literals have the escapes `\n`, `\r`, `\t`, `\e`, `\0`, `\xHH` and `\u{H...}`, and comparison ignores case for all of Unicode. Connections and text files have an encoding (`set_connection_option(conn, "encoding", ...)`; UTF-8 by default). See [unicode.md](Features/unicode.md).
+- A bytes type (`typeof()` gives `BYTES`, 15) for raw bytes, with `b"..."` literals, `encode()`, `decode()`, `binary_to_bytes()` and `bytes_to_binary()`. The built-ins that take binary strings take bytes as well.
+- A colour type (`COLOR`, 16), with `$#FF8800` and `$#yellow` literals, the verbs `:fg()`, `:bg()` and `:code()` that give terminal codes for any colour depth, and `color()`. See [color.md](Features/color.md).
+- Verbs keep their code as it was written, comments and blank lines included, and line numbers in tracebacks are lines of that text. `decompiled_verb_code()` returns the listing rebuilt from the program, which is what `verb_code()` used to return. See [verb_source.md](Features/verb_source.md).
+- `parse_json()` and `generate_json()` use real characters where they used `~XX`, and carry bytes and colours in "embedded-types" mode.
+
+#### Built-in functions
+- `sqlite_prepare()`, `sqlite_next_row()`, `sqlite_column_names()` and `sqlite_finalize()` read a result a row at a time. `sqlite_execute()` takes a map of named parameters, `sqlite_open()` a mode (`"rwc"`, `"rw"` or `"ro"`) as its third argument, and `sqlite_info()` (also called `sqlite_status()`) gives more. `sqlite_delete()` removes a database that is not open. See [sqlite.md](Features/sqlite.md).
+- MySQL and MariaDB client built-ins (`mysql_connect()`, `mysql_query()`, `mysql_execute()` and others), which run in background threads and take `?` parameters. See [mysql.md](Features/mysql.md).
+- Programs can call more than 256 built-in functions.
+
+#### Build
+- The MySQL built-ins are built when the MySQL or MariaDB client library is found; `-DWITH_MYSQL=OFF` leaves them out. Without the SQLite library, the SQLite backend is left out along with the `sqlite_*()` built-ins.
+
+### *** COMPATIBILITY WARNINGS ***
+- A text database that holds anything new (a string outside ASCII, bytes, a colour, a verb's source) is written as format version 18 or 19, which earlier servers cannot read. Verbs keep their source as soon as they are programmed, so a database edited on this server soon needs version 19. Set `MOO_KEEP_SOURCE=0` in the environment to keep verbs from getting source. A database that uses nothing new is written as version 17, as before.
+- In string literals, `"\n"` used to mean the letter n. It now means a newline, and the same goes for the other escapes. Stored verbs are not affected, as the server never wrote that form.
+- Strings count characters, not bytes, and `chr()` makes characters. Strings in older databases that contain bytes above 127 are read as UTF-8 when they are valid UTF-8, and as Latin-1 otherwise, and are sent to each connection in its encoding. Code that sends telnet sequences as strings needs a binary connection or bytes.
+- Files opened in text mode are read as UTF-8: invalid bytes and control characters are dropped. ToastStunt used to drop every byte above 126.
+- `parse_json()` gives real characters where it gave `~XX` sequences, and `generate_json()` no longer turns `~0A` in a string into a newline.
+- `sqlite_execute()` returns values by their SQLite type: TEXT that looks like a number stays a string, a BLOB is bytes, and NULL is `E_NONE`. In `sqlite_query()` too, NULL is `E_NONE` instead of the string "NULL".
+- `BYTES` and `COLOR` are new built-in variables. Code with a variable of either name works as before, but that variable starts out as 15 or 16 instead of unset.
 
 ## 2.8.0 (Nov 11, 2026)
 ### *** SECURITY WARNING ***
