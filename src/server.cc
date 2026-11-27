@@ -2001,7 +2001,7 @@ set_system_object_integer_limits()
 void
 print_usage()
 {
-    fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-J|-S|-T] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
+    fprintf(stderr, "Usage:\n  %s [-e] [-f script-file] [-c script-line] [-l log-file] [-m] [-w waif-type] [-J|-M|-S|-T] [-O|-o] [-4 ipv4-address] [-6 ipv6-address] [-r certificate-path] [-k key-path] [-i files-path] [-x executables-path] %s [-t|-p port-number]\n",
             this_program,
             /* -h is handled before the database backend is chosen */
             db ? db->usage_string() : "input-db-file output-db-file");
@@ -2015,10 +2015,11 @@ print_usage()
     fprintf(stderr, "  %-20s %s\n", "-m, --clear-move", "clear the `last_move' builtin property on all objects");
     fprintf(stderr, "  %-20s %s\n", "-w, --waif-type", "convert waifs from the specified type (check with typeof(waif) in your old MOO)");
     fprintf(stderr, "  %-20s %s\n", "-J, --jsonl", "write the database in JSONL format");
+    fprintf(stderr, "  %-20s %s\n", "-M, --mdbx", "write the database in libmdbx format");
     fprintf(stderr, "  %-20s %s\n", "-S, --sqlite", "write the database in SQLite format");
     fprintf(stderr, "  %-20s %s\n", "-T, --text", "write the database in text format");
-    fprintf(stderr, "  %-20s %s\n", "", "(the input format is detected; by default an SQLite database");
-    fprintf(stderr, "  %-20s %s\n", "", "is written as SQLite, anything else as text)");
+    fprintf(stderr, "  %-20s %s\n", "", "(the input format is detected; by default an SQLite or libmdbx");
+    fprintf(stderr, "  %-20s %s\n", "", "database is written in its own format, anything else as text)");
     fprintf(stderr, "  %-20s %s\n", "    --stunt-fork-db", "read a text database written by the stunt fork");
     fprintf(stderr, "  %-20s %s\n", "-f, --start-script", "file to load and pass to `#0:do_start_script()'");
     fprintf(stderr, "  %-20s %s\n", "-c, --start-line", "line to pass to `#0:do_start_script()'");
@@ -2044,9 +2045,17 @@ print_usage()
 
 int waif_conversion_type = _TYPE_WAIF;    /* For shame. We can remove this someday. */
 
+#ifdef MDBX_FOUND
+extern void mdbx_init_logging(void);	/* mdbx_store.cc */
+#endif
+
 int
 main(int argc, char **argv)
 {
+#ifdef MDBX_FOUND
+    /* Before anything is forked: libmdbx would report that on stderr. */
+    mdbx_init_logging();
+#endif
     this_program = strdup(argv[0]);
     const char *log_file = nullptr;
     const char *script_file = nullptr;
@@ -2091,6 +2100,7 @@ main(int argc, char **argv)
         {"waif-type",       required_argument,  nullptr,            'w'},
         {"clear-move",      no_argument,        nullptr,            'm'},
         {"jsonl",           no_argument,        nullptr,            'J'},
+        {"mdbx",            no_argument,        nullptr,            'M'},
         {"sqlite",          no_argument,        nullptr,            'S'},
         {"text",            no_argument,        nullptr,            'T'},
         {"stunt-fork-db",   no_argument,        nullptr,            'F'},
@@ -2109,7 +2119,7 @@ main(int argc, char **argv)
         {nullptr,           0,                  nullptr,              0}
     };
 
-    while ((c = getopt_long(argc, argv, "vel:f:c:w:mJSToOt:4:6:p:r:k:i:x:h", long_options, &option_index)) != -1)
+    while ((c = getopt_long(argc, argv, "vel:f:c:w:mJMSToOt:4:6:p:r:k:i:x:h", long_options, &option_index)) != -1)
     {
         switch (c)
         {
@@ -2161,6 +2171,10 @@ main(int argc, char **argv)
 
             case 'J':                   /* --jsonl; write the database in JSONL format */
                 dump_format = "jsonl";
+                break;
+
+            case 'M':                   /* --mdbx; write the database as libmdbx */
+                dump_format = "mdbx";
                 break;
 
             case 'S':                   /* --sqlite; write the database as SQLite */

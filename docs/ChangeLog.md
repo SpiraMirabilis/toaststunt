@@ -16,9 +16,12 @@
 ### New Features
 #### Database
 - The database can be kept in SQLite. The server then saves only what changed, about once a second, from a background thread, so a checkpoint no longer forks the server and a crash loses only the last second or so. Property values and verb programs are read when first used and can be dropped again under a memory limit (`$server_options.sqlite_cache_mb`) or after an idle time (`$server_options.sqlite_cache_seconds`), so the database need not fit in memory.
+- The database can also be kept in libmdbx, a memory-mapped store, which is saved and read in the same way. It keeps an object in a few records, stores each verb's compiled program next to its source, and compresses large values with LZ4.
 - The database can also be written as JSONL, one JSON object per line.
-- `-S` (`--sqlite`), `-J` (`--jsonl`) and `-T` (`--text`) choose the format of the output database; the input format is detected. See [database.md](Features/database.md).
-- Databases written by the stunt fork load, with their suspended tasks: its SQLite and JSONL files as they are, its text dumps with `--stunt-fork-db`.
+- `-S` (`--sqlite`), `-M` (`--mdbx`), `-J` (`--jsonl`) and `-T` (`--text`) choose the format of the output database; the input format is detected, and any format converts to any other. See [database.md](Features/database.md).
+- The settings for what an SQLite or libmdbx database keeps in memory are `$server_options.db_cache_mb` and `.db_cache_seconds`, and the environment variables are `MOO_DB_...`. The earlier names (`sqlite_cache_mb`, `sqlite_cache_seconds`, `MOO_SQLITE_...`) still work where the new one is not set. `$server_options.db_compress` turns the compression of large values in a libmdbx database on or off.
+- An SQLite database that is only read, to be copied or converted, need not be writable and is not changed. `db_disk_size()` counts its `-wal` file.
+- Databases written by the stunt fork load, with their suspended tasks: its SQLite, libmdbx and JSONL files as they are, its text dumps with `--stunt-fork-db`.
 
 #### Language
 - Strings are Unicode text: `length()`, indexes, ranges and the positions built-ins take and return count characters. String literals have the escapes `\n`, `\r`, `\t`, `\e`, `\0`, `\xHH` and `\u{H...}`, and comparison ignores case for all of Unicode. Connections and text files have an encoding (`set_connection_option(conn, "encoding", ...)`; UTF-8 by default). See [unicode.md](Features/unicode.md).
@@ -35,6 +38,7 @@
 
 #### Build
 - The MySQL built-ins are built when the MySQL or MariaDB client library is found; `-DWITH_MYSQL=OFF` leaves them out. Without the SQLite library, the SQLite backend is left out along with the `sqlite_*()` built-ins.
+- The libmdbx backend is built from a copy of libmdbx 0.15 in `src/dependencies/mdbx`, or with a system libmdbx that has the same C++ interface (`-DUSE_SYSTEM_MDBX=OFF` always uses the copy). `-DWITH_MDBX=OFF` leaves the backend out. LZ4 is used if it is found.
 
 ### *** COMPATIBILITY WARNINGS ***
 - A text database that holds anything new (a string outside ASCII, bytes, a colour, a verb's source) is written as format version 18 or 19, which earlier servers cannot read. Verbs keep their source as soon as they are programmed, so a database edited on this server soon needs version 19. Set `MOO_KEEP_SOURCE=0` in the environment to keep verbs from getting source. A database that uses nothing new is written as version 17, as before.

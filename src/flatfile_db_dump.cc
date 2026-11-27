@@ -1485,12 +1485,14 @@ same_existing_file(const char *a, const char *b)
 bool
 FlatFileDatabase::is_own_file(const char *path)
 {
-    /* The files next to a database: SQLite's, the copy an SQLite database
-     * is converted into, and the panic dump.  Checkpoints are written to
+    /* The files next to a database: SQLite's and libmdbx's, the copy a
+     * database of theirs is converted into (and its lock file), the copy
+     * made to audit one, and the panic dump.  Checkpoints are written to
      * `<name>.#<n>#'.
      */
     static const char *const suffixes[] = {
-        "", "-wal", "-shm", "-journal", ".#new#", ".PANIC"
+        "", "-wal", "-shm", "-journal", "-lck", ".#new#", ".#new#-lck",
+        ".#audit#", ".#audit#-lck", ".PANIC"
     };
     struct stat st;
 

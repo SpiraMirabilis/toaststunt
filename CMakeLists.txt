@@ -241,6 +241,7 @@ set(src_CXXSRCS
     src/flatfile_db_json.cc
     src/paged_db.cc
     src/sqlite_store.cc
+    src/mdbx_store.cc
     src/bin_codec.cc
     src/dbio.cc
     src/flatfile_db_objects.cc

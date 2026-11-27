@@ -1,15 +1,18 @@
-# Database formats and the SQLite backend
+# Database formats and the SQLite and libmdbx backends
 
-The server can keep its database in three formats:
+The server can keep its database in four formats:
 
 - **text**, the traditional format;
 - **JSONL**, one JSON object per line, for reading and processing with
   other tools;
-- **SQLite**, a database file the server works on in place.
+- **SQLite**, a database file the server works on in place;
+- **libmdbx**, likewise, in a memory-mapped key-value store.
 
-All three hold exactly the same thing and behave the same. With SQLite
-the server saves only what changed, and the database need not fit in
-memory.
+All four hold exactly the same thing and behave the same. With SQLite
+and libmdbx the server saves only what changed, and the database need
+not fit in memory. What is said below under [SQLite](#sqlite) about
+saving and memory goes for both; [libmdbx](#libmdbx) says where that one
+differs.
 
 This is separate from the `sqlite_*()` built-ins, with which MOO code
 keeps data in SQLite databases of its own (see [sqlite.md](sqlite.md)).
@@ -17,7 +20,7 @@ keeps data in SQLite databases of its own (see [sqlite.md](sqlite.md)).
 ## Command line
 
 ```
-moo [-J|-S|-T] ... input-db output-db [port]
+moo [-J|-M|-S|-T] ... input-db output-db [port]
 ```
 
 The format of the input database is detected. The options choose the
@@ -26,16 +29,18 @@ format of the output database:
 | Option | Output |
 |---|---|
 | `-S`, `--sqlite` | SQLite |
+| `-M`, `--mdbx` | libmdbx |
 | `-T`, `--text` | text |
 | `-J`, `--jsonl` | JSONL |
 
-Without an option, an SQLite input is written as SQLite and anything else
-as text. So:
+Without an option, an SQLite or libmdbx input is written in its own
+format and anything else as text. Any format converts to any other. So:
 
 ```
 moo -S Minimal.db minimal.sqlite 7777    convert text to SQLite and run
 moo minimal.sqlite minimal.sqlite 7777   run on an SQLite database
 moo -T minimal.sqlite minimal.db 7777    convert SQLite back to text
+moo -M minimal.sqlite minimal.mdbx 7777  convert SQLite to libmdbx and run
 ```
 
 To convert without starting the server (or running
@@ -45,16 +50,22 @@ To convert without starting the server (or running
 echo quit | moo -e -S Minimal.db minimal.sqlite 0
 ```
 
-When the input and output are the same SQLite file, the server works on it
-in place. Otherwise the input is first copied to the output (through
-`output-db.#new#`, renamed into place once it has been loaded), and the
-input is left alone. A text or JSONL input is loaded in full and written
-out as a new database, which needs the memory to hold all of it once.
-An SQLite output must be a regular file.
+When the input and output are the same SQLite or libmdbx file, the server
+works on it in place. Otherwise, if they are in the same format, the
+input is first copied to the output (through `output-db.#new#`, renamed
+into place once it has been loaded), and the input is left alone: it is
+only read, and need not be writable. A text or JSONL input, or a
+database of the other of the two, is loaded in full and written out as a
+new database, which needs the memory to hold all of it once. An SQLite
+or libmdbx output must be a regular file.
 
 The SQLite backend is built when the SQLite library is found, as are the
-`sqlite_*()` built-ins. A server built without it says so and exits when
-asked to read or write an SQLite database.
+`sqlite_*()` built-ins. The libmdbx backend is built unless the server
+is configured with `-DWITH_MDBX=OFF`: from the copy of libmdbx in
+`src/dependencies/mdbx`, or with a system libmdbx if there is one with
+the C++ interface of version 0.15 (`-DUSE_SYSTEM_MDBX=OFF` always uses
+the copy). A server built without a backend says so and exits when asked
+to read or write its databases.
 
 ## Text format versions
 
@@ -113,7 +124,7 @@ writes just the changes into the database, in a transaction, from a
 background thread:
 
 - Changes are committed at most once per commit interval (1 second, or
-  the number of seconds in `MOO_SQLITE_COMMIT_INTERVAL`; 0 commits as
+  the number of seconds in `MOO_DB_COMMIT_INTERVAL`; 0 commits as
   often as possible). Between tasks, the server takes a snapshot of what
   changed, including the queue of forked and suspended tasks, so each
   commit is a consistent state of the database. The background thread
@@ -133,13 +144,19 @@ background thread:
 - A panic does not write possibly inconsistent state into the database.
   It writes a text dump to `output-db.PANIC` instead, and leaves the
   database at its last commit.
-- `db_disk_size()` returns the size of the SQLite file.
+- `db_disk_size()` returns the size of the SQLite file and its `-wal`
+  file.
 - A commit that writes for 0.25 seconds or more, takes the server 0.05
   seconds or more, or writes 4 MB or more, is logged with those times.
 
 The database is in WAL mode, so while the server runs there are also
 `-wal` and `-shm` files next to it. Copy the database only while the
 server is stopped, or use the `sqlite3` tool's `.backup` command.
+
+The environment variables here and below were called `MOO_SQLITE_...`
+when SQLite was the only such backend, and the server options
+`sqlite_cache_mb` and `sqlite_cache_seconds`. Those names still work,
+for both backends, where the new one is not set.
 
 ### Memory
 
@@ -158,9 +175,9 @@ or assigning to it, does not read it. A value that refers to an
 anonymous object or a waif is never treated as large.
 
 By default nothing is dropped again. To set a limit, give
-`$server_options.sqlite_cache_mb` a number of megabytes (and call
+`$server_options.db_cache_mb` a number of megabytes (and call
 `load_server_options()`); 0 or no such property means no limit.
-`MOO_SQLITE_CACHE_MB` in the environment sets the limit used when the
+`MOO_DB_CACHE_MB` in the environment sets the limit used when the
 property does not exist. While loaded property values and programs take
 more than the limit, the server drops, between tasks, those of objects
 not used recently and single large values not read recently. It only
@@ -173,8 +190,8 @@ when within a minute a quarter of the limit's worth was read again less
 than a minute after the limit dropped it.
 
 The alternative to a memory limit is an idle time: give
-`$server_options.sqlite_cache_seconds` a number of seconds (the default
-comes from `MOO_SQLITE_CACHE_SECONDS`), and the server drops the property
+`$server_options.db_cache_seconds` a number of seconds (the default
+comes from `MOO_DB_CACHE_SECONDS`), and the server drops the property
 values and programs of objects, and single large values, that have not
 been used for about that long, however much or little is loaded. It is
 one or the other: if both are set, the memory limit is used and the idle
@@ -256,7 +273,7 @@ A property value's `type` is its type code in the text format, and its
 |---|---|---|
 | integer, object, error | 0, 1, 3 | INTEGER |
 | string | 2 | BLOB (UTF-8) |
-| list, map | 4, 10 | BLOB: a compact binary encoding (see `bin_get()` in `sqlite_db_codec.cc`), whose first byte is 0x01 |
+| list, map | 4, 10 | BLOB: a compact binary encoding (see `bin_get()` in `sqlite_store.cc`), whose first byte is 0x01 |
 | clear | 5 | NULL |
 | float | 9 | REAL |
 | anonymous object | 12 | INTEGER: its number n (its row has id -n), or -1 if it was invalid when first stored |
@@ -288,19 +305,70 @@ fork](#databases-from-the-stunt-fork).
 
 ### Testing switches
 
-`MOO_SQLITE_AUDIT=1` makes the server wait for every commit and then
+`MOO_DB_AUDIT=1` makes the server wait for every commit and then
 compare the database with a complete rewrite of the in-memory database
-(into a scratch in-memory database), logging any difference.
-`MOO_SQLITE_AUDIT=final` lets commits run in the background as usual and
-makes that comparison once, at shutdown. Both are slow and meant for
-testing. The comparison loads what is not in memory and drops it again.
+(into a scratch database: in memory for SQLite, in `output-db.#audit#`
+for libmdbx), logging any difference. `MOO_DB_AUDIT=final` lets commits
+run in the background as usual and makes that comparison once, at
+shutdown. Both are slow and meant for testing. The comparison loads
+what is not in memory and drops it again.
 
-`MOO_SQLITE_EVICT=all` makes the server drop everything it can from
+`MOO_DB_EVICT=all` makes the server drop everything it can from
 memory between tasks, whatever the limit, so that everything is
-constantly read back; `MOO_SQLITE_EVICT=random` (or `random:SEED`) drops
+constantly read back; `MOO_DB_EVICT=random` (or `random:SEED`) drops
 a random half, and of some objects only the large values.
-`MOO_SQLITE_LARGE_VALUE=BYTES` changes what counts as a large value (0:
+`MOO_DB_LARGE_VALUE=BYTES` changes what counts as a large value (0:
 every string, bytes value, list and map).
+
+## libmdbx
+
+A libmdbx database (`-M`) is one file that the server maps into memory,
+with a lock file `output-db-lck` next to it. It is saved, loaded on
+demand and dropped from memory as described for SQLite above, with the
+same options and environment variables, and these differences:
+
+- An object is stored in a few records rather than a row for each
+  verb, property name and property value: one with all of it but its
+  property values and verb code, one with all its property values, and
+  one for each verb. Starting the server reads one record per object.
+- Since an object's property values are one record, changing one of
+  them writes them all again. The exception is large values, which are
+  stored on their own and left alone unless they change themselves.
+  Here a large value is a string, bytes value, list or map that takes
+  more than 4 KB as it is stored (`MOO_DB_LARGE_VALUE`), which may be
+  much less than it takes in memory.
+- Large values are compressed with LZ4, if the server was built with it
+  and it saves a quarter or more. `$server_options.db_compress` turns
+  that on (1) or off (0); without the property, `MOO_MDBX_COMPRESS` in
+  the environment decides, and without that they are compressed. After
+  a change (and `load_server_options()`), the next commit rewrites the
+  stored values the other way, in the background.
+- With each verb's source the compiled program is stored, and used
+  instead of compiling the source when the verb is first called, if it
+  was compiled by a server with the same built-in functions, database
+  version and integer size. Otherwise the source is compiled, as with
+  SQLite; nothing needs converting after an upgrade.
+- A commit is written to the file but not forced to disk
+  (`fsync()`), so a crash of the server loses nothing committed, while a
+  crash of the machine may lose the last commits, never the database. A
+  checkpoint and a shutdown force everything to disk.
+  `MOO_MDBX_SYNC=durable` forces every commit, which is much slower;
+  `nometasync` is in between.
+- The database grows and shrinks in steps of 4 MB, to at most 16 GB, of
+  which only the address space is reserved. `MOO_MDBX_MAX_MB` sets
+  another maximum, in megabytes.
+- `db_disk_size()` returns the size of the file.
+- Copy the database only while the server is stopped. The lock file
+  need not be copied.
+- A database is in the byte order and for the word size of the machine
+  that wrote it, and only little-endian machines are supported; to move
+  one elsewhere, convert it to text or JSONL. A server built with
+  `ONLY_32_BITS` reads the databases of one built without it unless
+  they hold numbers it has no room for, and says so when they do.
+
+The layout is format version 2 with `server` = `toaststunt` in its
+`meta` map; `src/mdbx_store.cc` describes it. A database of an earlier
+`db_version` that this format can hold is used as it is.
 
 ## Databases from the stunt fork
 
@@ -311,13 +379,16 @@ other numbers. Its database version 14 is version 18 here and its 15 is
 Its databases have nothing of what ToastStunt added in its versions 14
 to 17: waifs, booleans, `last_move` and the thread mode of tasks.
 
-- **SQLite** databases (schema version 2) and **JSONL** files (format
-  version 1) say that the fork wrote them, and are read as such. An
-  SQLite database is loaded in full and written in this server's
-  schema. If it is converted in place (as both input and output), the
-  fork's file is kept as `input-db.stunt-fork`, which the fork can still
-  run; if that file exists already, the server stops rather than
-  replace the database.
+- **SQLite** databases (schema version 2), **libmdbx** databases
+  (format version 1) and **JSONL** files (format version 1) say that
+  the fork wrote them, and are read as such. An SQLite or libmdbx
+  database is loaded in full and written in this server's layout (the
+  fork's libmdbx format has 32-bit object numbers and no waifs, and the
+  compiled programs in it are for that server, so the verbs are
+  compiled from their source). If it is converted in place (as both
+  input and output), the fork's file is kept as `input-db.stunt-fork`,
+  which the fork can still run; if that file exists already, the server
+  stops rather than replace the database.
 - **Text** dumps cannot be told apart by their header. Give
   `--stunt-fork-db` for every text database the fork wrote, whatever its
   version:

@@ -201,12 +201,18 @@ class TestSqlite < Test::Unit::TestCase
   def test_that_the_servers_own_database_cannot_be_opened_or_deleted
     # the database the server runs on (TEST_DB when the harness that
     # starts it names another)
-    File.symlink(File.expand_path(ENV['TEST_DB'] || 'Test.db'), 'files/test_sqlite_client_own.db')
+    own = File.expand_path(ENV['TEST_DB'] || 'Test.db')
+    File.symlink(own, 'files/test_sqlite_client_own.db')
+    # and the lock file that a libmdbx database has next to it
+    File.symlink(own + '-lck', 'files/test_sqlite_client_own.lck')
     run_test_as('wizard') do
       assert_equal E_PERM, eval(%q|return `sqlite_open("test_sqlite_client_own.db") ! ANY';|)
       assert_equal E_PERM, eval(%q|return `sqlite_delete("test_sqlite_client_own.db") ! ANY';|)
+      assert_equal E_PERM, eval(%q|return `sqlite_open("test_sqlite_client_own.lck") ! ANY';|)
+      assert_equal E_PERM, eval(%q|return `sqlite_delete("test_sqlite_client_own.lck") ! ANY';|)
     end
     assert File.symlink?('files/test_sqlite_client_own.db')
+    assert File.symlink?('files/test_sqlite_client_own.lck')
   end
 
   def test_that_an_open_database_cannot_be_deleted

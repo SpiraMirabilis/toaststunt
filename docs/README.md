@@ -18,7 +18,7 @@ ToastStunt is a network accessible, multi-user, programmable, interactive system
 
 ## Features
 
-- The database as a text, JSONL or SQLite file; an SQLite database saves only what changed and need not fit in memory (see [database.md](Features/database.md))
+- The database as a text, JSONL, SQLite or libmdbx file; an SQLite or libmdbx database saves only what changed and need not fit in memory (see [database.md](Features/database.md))
 - SQLite client built-ins (see [sqlite.md](Features/sqlite.md))
 - MySQL / MariaDB client built-ins (optional; see [mysql.md](Features/mysql.md))
 - Unicode strings, connection and file encodings, and a bytes type (see [unicode.md](Features/unicode.md))
@@ -130,7 +130,7 @@ There are a few build options available to developers:
 To change the build, use: `cmake -DCMAKE_BUILD_TYPE=BuildNameHere ../`
 
 ### Optional libraries
-The SQLite library is needed for the SQLite database backend and the `sqlite_*()` built-ins; without it, both are left out. The MySQL or MariaDB client library (`libmysqlclient-dev` or `libmariadb-dev` on Debian/Ubuntu) is needed for the `mysql_*()` built-ins, which are left out without it. To leave them out even when the library is installed, use `cmake -DWITH_MYSQL=OFF ../`.
+The SQLite library is needed for the SQLite database backend and the `sqlite_*()` built-ins; without it, both are left out. The MySQL or MariaDB client library (`libmysqlclient-dev` or `libmariadb-dev` on Debian/Ubuntu) is needed for the `mysql_*()` built-ins, which are left out without it. To leave them out even when the library is installed, use `cmake -DWITH_MYSQL=OFF ../`. The libmdbx database backend needs nothing installed: a copy of libmdbx comes with the source (`cmake -DWITH_MDBX=OFF ../` leaves the backend out). With the LZ4 library (`liblz4-dev` on Debian/Ubuntu) it compresses large values.
 
 ### Login screen not showing
 Due to the way proxy detection works in versions of the server prior to 2.7.1_22, if you're connecting to your MOO from localhost, you won't see the login screen. This is a minor inconvenience and shouldn't affect your ability to actually use your MOO. However, if it bothers you, you can disable HAProxy rewriting:

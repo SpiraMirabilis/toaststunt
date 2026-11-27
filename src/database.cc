@@ -31,6 +31,9 @@
 #ifdef SQLITE3_FOUND
 #include "sqlite_store.h"
 #endif
+#ifdef MDBX_FOUND
+#include "mdbx_store.h"
+#endif
 
 Database *db = nullptr;
 
@@ -45,6 +48,10 @@ create_db_store(const char *format)
     if (!strcmp(format, "sqlite"))
 	return new SqliteStore();
 #endif
+#ifdef MDBX_FOUND
+    if (!strcmp(format, "mdbx"))
+	return new MdbxStore();
+#endif
 
     return nullptr;
 }
@@ -58,6 +65,10 @@ create_database(const char *backend)
 #ifdef SQLITE3_FOUND
     if (!strcmp(backend, "sqlite"))
 	return new PagedDatabase("sqlite");
+#endif
+#ifdef MDBX_FOUND
+    if (!strcmp(backend, "mdbx"))
+	return new PagedDatabase("mdbx");
 #endif
 
     return nullptr;
@@ -79,14 +90,30 @@ detect_db_format(const char *input_db)
 	&& !memcmp(header, sqlite_magic, sizeof(sqlite_magic)))
 	return "sqlite";
 
+    /* A libmdbx database starts with a meta page: after the page header,
+     * whose flags (16 bits at offset 10) say that it is one, come 56 bits
+     * of libmdbx's magic number above 8 bits of format version.
+     */
+    static const uint64_t mdbx_magic = 0x59659DBDEF4C11ULL;
+    uint16_t flags;
+    uint64_t magic_and_version;
+
+    if (n >= 28) {
+	memcpy(&flags, header + 10, sizeof(flags));
+	memcpy(&magic_and_version, header + 20, sizeof(magic_and_version));
+	if (flags == 0x08 && (magic_and_version >> 8) == mdbx_magic)
+	    return "mdbx";
+    }
+
     return "flatfile";
 }
 
 const char *
 select_backend(const char *input_db, const char *dump_format)
 {
-    if (dump_format && !strcmp(dump_format, "sqlite"))
-	return "sqlite";
+    if (dump_format && (!strcmp(dump_format, "sqlite")
+			|| !strcmp(dump_format, "mdbx")))
+	return dump_format;
 
     /* A database that isn't text or JSONL is read by its own backend,
      * whatever is written.
