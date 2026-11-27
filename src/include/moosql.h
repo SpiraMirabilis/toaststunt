@@ -14,10 +14,8 @@
 #ifndef MOOSQL_H
 #define MOOSQL_H 1
 
-#define MOOSQL_MAX_FIELDS      100   /* maximum columns in one result set */
-#define MOOSQL_SANITIZED_NEWLINE '\t' /* newlines in results are replaced by this */
-#define MOOSQL_ERROR_LEN       512   /* maximum length of a MySQL error message */
+#define MOOSQL_SANITIZED_NEWLINE '\t' /* newlines in results become this with "legacy" */
 #define MOOSQL_MAX_CON         10    /* default for $server_options.max_mysql_connections */
-#define MOOSQL_STRING_LEN      256
+#define MOOSQL_CONNECT_TIMEOUT 10    /* default for $server_options.mysql_connect_timeout */
 
 #endif /* MOOSQL_H */
