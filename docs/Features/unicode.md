@@ -109,11 +109,21 @@ The built-ins that take a "~XX" binary string take bytes as well:
 
 What they return is still a binary string.
 
-`tostr()` of a bytes value is "[bytes]"; `toliteral()` gives the literal. `generate_json()` does not take bytes.
+`tostr()` of a bytes value is "[bytes]"; `toliteral()` gives the literal. `generate_json()` writes bytes as a string of base64 (see JSON below).
 
 ## JSON
 
 `parse_json()` turns the escapes in a JSON string into the characters they name: `\n` is a newline and `é` is "é". (It used to give "~0A" and "~C3~A9".) `𝄞`, a surrogate pair, is one character, and half a pair is U+FFFD. `generate_json()` escapes control characters and writes everything else as it is, so any string survives `generate_json()` followed by `parse_json()`. It no longer reads "~0A" in a string as a newline. Its third argument, which turned that off, is still accepted and changes nothing.
+
+A bytes value is written as a string of base64. In "embedded-types" mode, which marks object numbers and errors so that they come back as what they were, it is marked too:
+
+```
+generate_json(b"abc")                           => "\"YWJj\""
+generate_json(b"abc", "embedded-types")         => "\"YWJj|bytes\""
+parse_json("\"YWJj|bytes\"", "embedded-types")  => b"abc"
+```
+
+So a value with bytes in it, also as keys of a map, survives `generate_json()` and `parse_json()` in that mode. In the default mode the base64 comes back as a string, as "#1" does for an object number. A string that itself ends in "|bytes" is written with "|str" after it in "embedded-types" mode, as strings ending in "|obj" and the others always were. JSON written by an earlier server from such a string has no "|str", and now reads as bytes if what is before the mark is base64.
 
 ## Databases
 

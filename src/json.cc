@@ -27,12 +27,15 @@
   policies, either expressed or implied, of Todd Sundsted.
  *****************************************************************************/
 
+#include <string>
+
 #include <stdio.h>
 #include <errno.h>
 
 #include <string.h>
 #include <stdlib.h>
 
+#include "dbio.h"
 #include "functions.h"
 #include "json.h"
 #include "list.h"
@@ -139,8 +142,12 @@ static var_type
 valid_type(const char **val, size_t *len)
 {
     /* format: "...|<TYPE>"
-       where <TYPE> is a MOO type string: "obj", "int", "float", "err", "str", "bool" */
-    if (*len > 3 && !strncmp(*val + *len - 4, "|obj", 4)) {
+       where <TYPE> is a MOO type string: "obj", "int", "float", "err", "str", "bool",
+       "bytes" (the value in base64) */
+    if (*len > 5 && !strncmp(*val + *len - 6, "|bytes", 6)) {
+        *len = *len - 6;
+        return TYPE_BYTES;
+    } else if (*len > 3 && !strncmp(*val + *len - 4, "|obj", 4)) {
         *len = *len - 4;
         return TYPE_OBJ;
     } else if (*len > 3 && !strncmp(*val + *len - 4, "|int", 4)) {
@@ -188,6 +195,9 @@ append_type(const char *str, var_type type)
             break;
         case TYPE_BOOL:
             stream_add_string(stream, "|bool");
+            break;
+        case TYPE_BYTES:
+            stream_add_string(stream, "|bytes");
             break;
         default:
             panic_moo("Unsupported type in append_type()");
@@ -316,6 +326,19 @@ handle_string(void *ctx, const unsigned char *stringVal, unsigned int stringLen)
             case TYPE_BOOL:
                 v = Var::new_bool(len == 4 && !strncmp(val, "true", len));
                 break;
+            case TYPE_BYTES:
+            {
+                std::string raw;
+
+                if (b64_decode(std::string(val, len), raw))
+                    v = bytes_new(raw.data(), raw.size());
+                else {
+                    /* not base64: just a string that ends so */
+                    v.type = TYPE_STR;
+                    v.v.str = counted_str_dup((const char *) stringVal, stringLen);
+                }
+                break;
+            }
             default:
                 panic_moo("Unsupported type in handle_string()");
         }
@@ -400,6 +423,21 @@ handle_end_array(void *ctx)
     return 1;
 }
 
+/* A bytes value is a string of base64: with its type in the mode that
+ * keeps types, so that parse_json() gives the bytes back, and bare in the
+ * other, where like an object number it is only a string.
+ */
+static yajl_gen_status
+generate_bytes(yajl_gen g, Var v, struct generate_context *gctx)
+{
+    std::string b64 = b64_encode((const unsigned char *) v.v.str.data(),
+                                 v.v.str.bytes());
+
+    if (MODE_EMBEDDED_TYPES == gctx->mode)
+        b64 += "|bytes";
+    return yajl_gen_string(g, (const unsigned char *) b64.data(), b64.size());
+}
+
 static yajl_gen_status
 generate_key(yajl_gen g, Var v, void *ctx)
 {
@@ -430,9 +468,10 @@ generate_key(yajl_gen g, Var v, void *ctx)
                 }
             return yajl_gen_string(g, (const unsigned char *)tmp, full);
         }
+        case TYPE_BYTES:
+            return generate_bytes(g, v, gctx);
         case TYPE_ANON:
         case TYPE_WAIF:
-        case TYPE_BYTES:        /* bytes are not JSON (an error, not a panic) */
             break;
         default:
             panic_moo("Unsupported type in generate_key()");
@@ -536,6 +575,11 @@ generate(yajl_gen g, Var v, void *ctx)
         {
             return yajl_gen_bool(g, v.v.num);
         }
+        case TYPE_BYTES:
+            return generate_bytes(g, v, gctx);
+        default:
+            /* a value of a type that JSON has nothing for */
+            break;
     }
 
     return (yajl_gen_status) - 1;
