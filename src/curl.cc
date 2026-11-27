@@ -364,12 +364,12 @@ parse_one_option(Var key, Var value, void *data, int first)
         }
         st->have_method = true;
     } else if (!strcasecmp(name, "body")) {
-        if (value.type != TYPE_STR) {
-            st->err = "\"body\" must be a (binary) string";
+        if (value.type != TYPE_STR && value.type != TYPE_BYTES) {
+            st->err = "\"body\" must be a (binary) string or bytes";
             return 1;
         }
         int len;
-        const char *bytes = binary_to_raw_bytes(value.v.str, &len);
+        const char *bytes = binary_to_raw_bytes(value, &len);
         if (bytes == nullptr) {
             st->err = "\"body\" is an invalid binary string";
             return 1;

@@ -1929,7 +1929,8 @@ write_forked_task(DbWriter& w, forked_task ft)
     w.printf("0 %u %" PRIdN " %d\n", lineno,
                 (Num)ROUND(&ft.start_tv), ft.id);
     write_activ_as_pi(w, ft.a);
-    write_rt_env(w, ft.program->var_names, ft.rt_env, ft.program->num_var_names);
+    write_rt_env(w, ft.program, ft.rt_env,
+                 stored_program_version(w, ft.program, ft.f_index));
     w.write_forked_program(ft.program, ft.f_index);
 }
 

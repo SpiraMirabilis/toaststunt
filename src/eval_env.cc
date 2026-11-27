@@ -117,6 +117,11 @@ fill_in_rt_consts(Var * env, DB_Version version)
         v.v.truth = false;
         env[SLOT_FALSE] = var_ref(v);
     }
+    if (version >= DBV_Unicode) {
+        v.type = TYPE_INT;
+        v.v.num = (int) _TYPE_BYTES;
+        env[SLOT_BYTES] = var_ref(v);
+    }
 }
 
 void

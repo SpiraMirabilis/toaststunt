@@ -30,9 +30,24 @@
 #include "unparse.h"
 #include "storage.h"
 #include "streams.h"
+#include "sym_table.h"
+#include "version.h"
 #include "utils.h"
 
 static Program *prog;
+
+/* Uses of the built-in variable BYTES in the program being unparsed,
+ * and how many of them assign to it; see unparse_program(). */
+static int bytes_refs, bytes_writes;
+
+static void
+var_written(int id)
+{
+    if (prog->version >= DBV_Unicode && id == SLOT_BYTES) {
+	bytes_refs++;
+	bytes_writes++;
+    }
+}
 
 const char *
 unparse_error(enum error e)
@@ -194,6 +209,8 @@ parse_type(var_type var)
         return "any type";
     else if (var == TYPE_FLAG)
         return "integer or boolean";
+    else if (var == TYPE_BINARY)
+        return "binary string or bytes";
 
     switch (var) {
         case TYPE_INT:
@@ -216,6 +233,8 @@ parse_type(var_type var)
             return "waif";
         case TYPE_BOOL:
             return "bool";
+        case TYPE_BYTES:
+            return "bytes";
         default:
             return "unknown type";
     }
@@ -424,6 +443,8 @@ unparse_stmt_cond(Stream * str, struct Stmt_Cond cond, int indent)
 static void
 unparse_stmt_list(Stream * str, struct Stmt_List list, int indent)
 {
+    var_written(list.id);
+    var_written(list.index);
     if (list.index > -1)
         stream_printf(str, "for %s, %s in (", prog->var_names[list.id].c_trunc(), prog->var_names[list.index].c_trunc());
     else
@@ -440,6 +461,7 @@ unparse_stmt_list(Stream * str, struct Stmt_List list, int indent)
 static void
 unparse_stmt_range(Stream * str, struct Stmt_Range range, int indent)
 {
+    var_written(range.id);
     stream_printf(str, "for %s in [", prog->var_names[range.id].c_trunc());
     unparse_expr(str, range.from);
     stream_add_string(str, "..");
@@ -455,6 +477,7 @@ unparse_stmt_range(Stream * str, struct Stmt_Range range, int indent)
 static void
 unparse_stmt_fork(Stream * str, struct Stmt_Fork fork_stmt, int indent)
 {
+    var_written(fork_stmt.id);
     if (fork_stmt.id >= 0)
         stream_printf(str, "fork %s (", prog->var_names[fork_stmt.id].c_trunc());
     else
@@ -479,6 +502,7 @@ unparse_stmt_catch(Stream * str, struct Stmt_Catch _catch, int indent)
     for (ex = _catch.excepts; ex; ex = ex->next) {
         indent_stmt(str, indent);
         stream_add_string(str, "except ");
+        var_written(ex->id);
         if (ex->id >= 0)
             stream_printf(str, "%s ", prog->var_names[ex->id].c_trunc());
         stream_add_char(str, '(');
@@ -737,6 +761,8 @@ unparse_expr(Stream * str, Expr * expr)
             break;
 
         case EXPR_ASGN:
+	if (expr->e.bin.lhs->kind == EXPR_ID)
+	    var_written(expr->e.bin.lhs->e.id);
             unparse_expr(str, expr->e.bin.lhs);
             stream_add_string(str, " = ");
             unparse_expr(str, expr->e.bin.rhs);
@@ -750,6 +776,8 @@ unparse_expr(Stream * str, Expr * expr)
             break;
 
         case EXPR_ID:
+	if (prog->version >= DBV_Unicode && expr->e.id == SLOT_BYTES)
+	    bytes_refs++;
             stream_add_str(str, prog->var_names[expr->e.id]);
             break;
 
@@ -832,6 +860,7 @@ static void
 unparse_scatter(Stream * str, Scatter * sc)
 {
     while (sc) {
+	var_written(sc->id);
         switch (sc->kind) {
             case SCAT_REST:
                 stream_add_char(str, '@');
@@ -861,8 +890,39 @@ unparse_program(Program * p, Unparser_Receiver r, void *data,
     prog = p;
     receiver = r;
     receiver_data = data;
+    bytes_refs = bytes_writes = 0;
     list_prg(stmt, fully_parenthesize, indent_lines);
+    /* The built-in variable BYTES exists only since DBV_Unicode.  A
+     * program that uses its value without ever assigning to it means
+     * the type code and must be reloaded as that version.  One that
+     * assigns to it has a variable of its own with that name (code
+     * written before BYTES existed), which any version gives it. */
+    if (bytes_refs > 0 && bytes_writes == 0)
+	unparse_new_escapes++;
     free_stmt(stmt);
+}
+
+static void
+discard_line(void *data, const char *line)
+{
+}
+
+int
+program_needs_unicode(Program * p, int f_index)
+{
+    int before = unparse_new_escapes;
+
+    unparse_program(p, discard_line, 0, 1, 0, f_index);
+    return unparse_new_escapes != before;
+}
+
+int
+program_uses_bytes_slot(Program * p)
+{
+    if (p->version < DBV_Unicode)
+	return 0;
+    unparse_program(p, discard_line, 0, 1, 0, MAIN_VECTOR);
+    return bytes_refs > 0;
 }
 
 static void

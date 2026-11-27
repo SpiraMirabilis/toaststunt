@@ -27,6 +27,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <ctype.h>
+#include <strings.h>
+
 #include "collection.h"
 #include "config.h"
 #include "dbio.h"
@@ -1034,6 +1037,47 @@ FlatFileDatabase::read_db_file(DbReader& r)
 
 /*********** File-level Output ***********/
 
+/* What the stored source of a verb says about the format a dump needs
+ * (see write_db_file()): 1 if only DBV_Unicode can express it (a
+ * character outside ASCII, a new string escape, a bytes literal), 0 if
+ * not, and -1 if it mentions `bytes', which only the parsed program can
+ * settle: a variable it assigns to is its own in any format, but read
+ * without being assigned it is the built-in BYTES.  String literals are
+ * skipped, so their text is not taken for code.
+ */
+static int
+source_needs_unicode(const std::string& s)
+{
+    auto ident = [](char c) { return isalnum((unsigned char) c) || c == '_'; };
+    size_t n = s.size();
+    bool bytes_word = false;
+
+    for (size_t k = 0; k < n; k++) {
+        unsigned char c = s[k];
+
+        if (c & 0x80)
+            return 1;
+        if (c == '"') {
+            if (k > 0 && s[k - 1] == 'b' && (k < 2 || !ident(s[k - 2])))
+                return 1;               /* b"..." */
+            for (k++; k < n && s[k] != '"'; k++)
+                if (s[k] & 0x80)
+                    return 1;
+                else if (s[k] == '\\') {
+                    if (k + 1 < n && s[k + 1] != '"' && s[k + 1] != '\\')
+                        return 1;       /* an escape older servers lack */
+                    k++;
+                }
+            continue;
+        }
+        if ((c == 'b' || c == 'B') && (k == 0 || !ident(s[k - 1]))
+                && n - k >= 5 && !strncasecmp(s.data() + k, "bytes", 5)
+                && (k + 5 == n || !ident(s[k + 5])))
+            bytes_word = true;
+    }
+    return bytes_word ? -1 : 0;
+}
+
 int
 FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 {
@@ -1108,22 +1152,22 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
                     if (v->program) {
                         w.printf("#%" PRIdN ":%" PRIdN "\n", oid, (Num) vcount);
                         if (v->program == unloaded_program) {
-                            /* Stored source is copied, not unparsed;
-                             * look for the new escapes ourselves.  A
-                             * backslash only occurs in string literals.
+                            /* Stored source is copied, not unparsed, so
+                             * see for ourselves what format it needs.
+                             * Whether it uses the built-in BYTES only
+                             * the program can tell.
                              */
                             std::string source = stored_source(o, vi);
+                            int needs = source_needs_unicode(source);
 
-                            for (size_t k = 0; k + 1 < source.size(); k++)
-				if (source[k] & 0x80)
-				    w.set_needs_unicode();
-				else if (source[k] == '\\') {
-                                    if (source[k + 1] != '"'
-                                            && source[k + 1] != '\\')
-                                        w.set_needs_unicode();
-                                    k++;
-                                }
-                            w.printf("%s.\n", source.c_str());
+                            if (needs < 0
+                                    && need_program(o, vi) != unloaded_program)
+                                w.write_program(v->program);
+                            else {
+                                if (needs)
+                                    w.set_needs_unicode();
+                                w.printf("%s.\n", source.c_str());
+                            }
                         } else
                             w.write_program(v->program);
                         if (++i % 5000 == 0 || i == nprogs)

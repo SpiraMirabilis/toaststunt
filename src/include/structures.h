@@ -108,6 +108,7 @@ typedef enum {
     _TYPE_ANON,			/* anonymous object; user-visible */
     _TYPE_WAIF,         /* lightweight object; user-visible */
     TYPE_BOOL,			/* Experimental boolean type */
+    _TYPE_BYTES,		/* sequence of bytes; user-visible */
     /* THE END - complex aliases come next */
     TYPE_STR = (_TYPE_STR | TYPE_COMPLEX_FLAG),
     TYPE_FLOAT = (_TYPE_FLOAT),
@@ -116,11 +117,14 @@ typedef enum {
     TYPE_ITER = (_TYPE_ITER | TYPE_COMPLEX_FLAG),
     TYPE_ANON = (_TYPE_ANON | TYPE_COMPLEX_FLAG),
     TYPE_WAIF = (_TYPE_WAIF | TYPE_COMPLEX_FLAG),
+    TYPE_BYTES = (_TYPE_BYTES | TYPE_COMPLEX_FLAG),
 } var_type;
 
 #define TYPE_ANY ((var_type) -1)	/* wildcard for use in declaring built-ins */
 #define TYPE_NUMERIC ((var_type) -2)	/* wildcard for (integer or float) */
 #define TYPE_FLAG ((var_type) -3)	/* wildcard for (integer or boolean) */
+#define TYPE_BINARY ((var_type) -4)	/* wildcard for (string or bytes): a
+					 * binary string ("~XX") or bytes */
 
 typedef struct Var Var;
 
@@ -167,7 +171,12 @@ struct AnonObject;
 
     struct Var {
     union {
-	Str str;		/* STR */
+	Str str;		/* STR, and BYTES: a bytes value uses the
+				 * same allocation as a string, but holds
+				 * arbitrary bytes (its character count is
+				 * its byte count).  Only the bytes_*()
+				 * functions may make one, and it must not
+				 * reach code that expects text. */
 	Num num;		/* NUM, CATCH, FINALLY */
 	Objid obj;		/* OBJ */
 	enum error err;		/* ERR */
@@ -273,6 +282,24 @@ str_dup_to_var(const char *s)
 
     r.type = TYPE_STR;
     r.v.str = str_dup(s);
+
+    return r;
+}
+
+/* Strings and bytes values are indexed and sliced alike. */
+#define is_strlike(v)	((v).type == TYPE_STR || (v).type == TYPE_BYTES)
+
+/* A new bytes value holding a copy of the given bytes. */
+inline Var
+bytes_new(const char *p, int len)
+{
+    Var r;
+    char *buf = str_alloc(len);
+
+    if (len)
+	memcpy(buf, p, len);
+    r.type = TYPE_BYTES;
+    r.v.str = str_seal_valid(buf, len);
 
     return r;
 }

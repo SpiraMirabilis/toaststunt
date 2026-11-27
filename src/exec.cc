@@ -424,20 +424,19 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     in = nullptr;
     len = 0;
     if (listlength(arglist) > 1) {
-        if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str, &len)) == nullptr) {
+        const char *raw = binary_to_raw_bytes(arglist.v.list[2], &len);
+
+        if (raw == nullptr) {
             pack = make_error_pack(E_INVARG);
             goto free_cmd;
         }
-        in = strdup(in);
-    }
+        /* a copy of all the bytes, NULs included: it is written to the
+         * process with its length */
+        char *copy = (char *) malloc(len + 1);
 
-    /* If there's a length mismatch, it likely means the argument string
-       contained ~00. Instead of truncating the string and potentially
-       creating a difficult to debug situation, we raise E_INVARG. */
-    if (in && strlen(in) != len) {
-        free((void *) in);
-        pack = make_error_pack(E_INVARG);
-        goto free_cmd;
+        memcpy(copy, raw, len);
+        copy[len] = '\0';
+        in = copy;
     }
 
     /* check perms */
@@ -582,5 +581,5 @@ register_exec(void)
     sigaddset(&block_sigchld, SIGCHLD);
 
     register_task_queue(exec_waiter_enumerator);
-    register_function("exec", 1, 3, bf_exec, TYPE_LIST, TYPE_STR, TYPE_LIST);
+    register_function("exec", 1, 3, bf_exec, TYPE_LIST, TYPE_BINARY, TYPE_LIST);
 }

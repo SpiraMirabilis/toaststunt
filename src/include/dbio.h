@@ -29,6 +29,7 @@
 
 #include <stdio.h>
 #include <exception>
+#include <string>
 
 #include "program.h"
 #include "streams.h"
@@ -53,6 +54,11 @@ extern int clear_last_move;
 				/* True if the `last_move' properties read
 				 * from the database should be cleared.
 				 */
+
+/* Base64 with padding (in flatfile_db_json.cc).  The decoder returns
+ * false if its input is not valid. */
+extern std::string b64_encode(const unsigned char *s, size_t len);
+extern bool b64_decode(const std::string& in, std::string& out);
 
 class DbReader
 {

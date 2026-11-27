@@ -335,6 +335,13 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
 	v.type = TYPE_STR;
 	v.v.str = str_new(s.col_blob(type_col + 1));
 	break;
+    case _TYPE_BYTES:
+	{
+	    std::string blob = s.col_blob(type_col + 1);
+
+	    v = bytes_new(blob.data(), blob.size());
+	}
+	break;
     case _TYPE_FLOAT:
 	v = Var::new_float(s.col_double(type_col + 1));
 	break;
@@ -469,6 +476,12 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 	    v.type = TYPE_STR;
 	    v.v.str = str_new(str);
 	}
+	break;
+    case _TYPE_BYTES:
+	if (!get_varint(p, end, &u) || u > (uint64_t) (end - p))
+	    return false;
+	v = bytes_new((const char *) p, (int) u);
+	p += u;
 	break;
     case _TYPE_FLOAT:
 	{
@@ -738,7 +751,7 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 	 * blobs.)  Values that refer to anonymous objects or waifs are
 	 * never left out: see `ref_pins'.
 	 */
-#define LARGE "(NOT has_anon AND NOT has_waif AND type IN (2, 4, 10)" \
+#define LARGE "(NOT has_anon AND NOT has_waif AND type IN (2, 4, 10, 15)" \
 	      " AND length(value) > ?2)"
 	Stmt s(conn, skip_large
 		     ? "SELECT definer, name, owner, perms, type,"
@@ -750,6 +763,7 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 	PendingPropval p;
 	int rc;
 
+	static_assert(_TYPE_BYTES == 15, "type codes in the query above");
 	static_assert(_TYPE_STR == 2 && _TYPE_LIST == 4 && _TYPE_MAP == 10,
 		      "type codes in the query above");
 	p.object = o;
@@ -1087,7 +1101,7 @@ SqliteDatabase::charge_values(Object *o)
 	    size_t bytes = value_bytes(p->var);
 
 	    n += bytes;
-	    if ((p->var.type == TYPE_STR || p->var.is_collection())
+	    if ((is_strlike(p->var) || p->var.is_collection())
 		&& p->var.type != TYPE_ANON
 		&& bytes > (size_t) large_value) {
 		p->cache |= PV_LARGE;
@@ -1760,6 +1774,7 @@ bin_put(std::string& o, Var v, const Batch& b, int *refs)
     case TYPE_CATCH:
     case TYPE_FINALLY:
     case TYPE_STR:
+    case TYPE_BYTES:
     case TYPE_FLOAT:
     case TYPE_LIST:
     case TYPE_MAP:
@@ -1788,6 +1803,7 @@ bin_put(std::string& o, Var v, const Batch& b, int *refs)
 	o += (char) (v.v.truth ? 1 : 0);
 	break;
     case TYPE_STR:
+    case TYPE_BYTES:
 	{
 	    size_t len = v.v.str.bytes();
 
@@ -1875,6 +1891,7 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	s.bind_int(type_col + 1, v.v.truth ? 1 : 0);
 	break;
     case TYPE_STR:
+    case TYPE_BYTES:
 	s.bind_blob(type_col + 1, v.v.str.data(), v.v.str.bytes());
 	break;
     case TYPE_FLOAT:

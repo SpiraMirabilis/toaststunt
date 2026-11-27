@@ -268,6 +268,8 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
                                                   || arg == TYPE_FLOAT))
                     || (proto == TYPE_FLAG && (arg == TYPE_INT
                                                || arg == TYPE_BOOL))
+                    || (proto == TYPE_BINARY && (arg == TYPE_STR
+                                                 || arg == TYPE_BYTES))
                     || proto == arg)) {
                 free_var(arglist);
 

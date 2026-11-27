@@ -71,6 +71,9 @@ first_user_slot(DB_Version version)
     if (version >= DBV_Bool)
         count += 3;
 
+    if (version >= DBV_Unicode)
+        count += 1;
+
     return count;
 }
 
@@ -119,6 +122,9 @@ new_builtin_names(DB_Version version)
             bi->names[SLOT_BOOL] = str_dup("BOOL");
             bi->names[SLOT_TRUE] = str_dup("true");
             bi->names[SLOT_FALSE] = str_dup("false");
+        }
+        if (version >= DBV_Unicode) {
+            bi->names[SLOT_BYTES] = str_dup("BYTES");
         }
     }
     return copy_names(builtins[version]);

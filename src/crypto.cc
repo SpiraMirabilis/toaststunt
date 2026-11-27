@@ -457,7 +457,7 @@ bf_binary_hash(Var arglist, Byte next, void *vdata, Objid progr)
         Var r;
         int length;
         int nargs = arglist.v.list[0].v.num;
-        const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &length);
+        const char *bytes = binary_to_raw_bytes(arglist.v.list[1], &length);
         const char *algo = (1 < nargs) ? c_text_or_empty(arglist.v.list[2].v.str) : "sha256";
         int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
@@ -558,7 +558,7 @@ bf_string_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         int str_length = arglist.v.list[1].v.str.bytes();
 
         int key_length;
-        const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
+	const char *key = binary_to_raw_bytes(arglist.v.list[2], &key_length);
 
         if (!key) {
             p = make_error_pack(E_INVARG);
@@ -611,7 +611,7 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
         int bytes_length;
-        const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &bytes_length);
+	const char *bytes = binary_to_raw_bytes(arglist.v.list[1], &bytes_length);
 
         if (!bytes) {
             p = make_error_pack(E_INVARG);
@@ -622,7 +622,7 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
             bytes = bytes_new;
 
             int key_length;
-            const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
+	    const char *key = binary_to_raw_bytes(arglist.v.list[2], &key_length);
 
             if (!key) {
                 free((void *) bytes);
@@ -682,7 +682,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
         int lit_length = stream_length(s);
 
         int key_length;
-        const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
+	const char *key = binary_to_raw_bytes(arglist.v.list[2], &key_length);
 
         if (!key) {
             free(lit);
@@ -747,10 +747,10 @@ register_crypto(void)
     register_function("crypt", 1, 2, bf_crypt, TYPE_STR, TYPE_STR);
 
     register_function("string_hash", 1, 3, bf_string_hash, TYPE_STR, TYPE_STR, TYPE_ANY);
-    register_function("binary_hash", 1, 3, bf_binary_hash, TYPE_STR, TYPE_STR, TYPE_ANY);
+    register_function("binary_hash", 1, 3, bf_binary_hash, TYPE_BINARY, TYPE_STR, TYPE_ANY);
     register_function("value_hash", 1, 3, bf_value_hash, TYPE_ANY, TYPE_STR, TYPE_ANY);
 
-    register_function("string_hmac", 2, 4, bf_string_hmac, TYPE_STR, TYPE_STR, TYPE_STR, TYPE_ANY);
-    register_function("binary_hmac", 2, 4, bf_binary_hmac, TYPE_STR, TYPE_STR, TYPE_STR, TYPE_ANY);
-    register_function("value_hmac", 2, 4, bf_value_hmac, TYPE_ANY, TYPE_STR, TYPE_STR, TYPE_ANY);
+    register_function("string_hmac", 2, 4, bf_string_hmac, TYPE_STR, TYPE_BINARY, TYPE_STR, TYPE_ANY);
+    register_function("binary_hmac", 2, 4, bf_binary_hmac, TYPE_BINARY, TYPE_BINARY, TYPE_STR, TYPE_ANY);
+    register_function("value_hmac", 2, 4, bf_value_hmac, TYPE_ANY, TYPE_BINARY, TYPE_STR, TYPE_ANY);
 }

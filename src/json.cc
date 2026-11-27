@@ -432,6 +432,7 @@ generate_key(yajl_gen g, Var v, void *ctx)
         }
         case TYPE_ANON:
         case TYPE_WAIF:
+        case TYPE_BYTES:        /* bytes are not JSON (an error, not a panic) */
             break;
         default:
             panic_moo("Unsupported type in generate_key()");

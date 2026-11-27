@@ -69,4 +69,7 @@ extern void free_names(Names *);
 #define SLOT_TRUE   22
 #define SLOT_FALSE   23
 
+/* Added in DBV_Unicode */
+#define SLOT_BYTES  24
+
 #endif				/* !Sym_Table_h */
