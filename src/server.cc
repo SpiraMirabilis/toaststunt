@@ -3475,6 +3475,10 @@ register_server(void)
                       TYPE_OBJ, TYPE_STR, TYPE_ANY);
     register_function("connection_options", 1, 2, bf_connection_options,
                       TYPE_OBJ, TYPE_STR);
+    /* connection_options(conn, name) under its Stunt name, which older
+     * databases still use. */
+    register_function("connection_option", 2, 2, bf_connection_options,
+                      TYPE_OBJ, TYPE_STR);
     register_function("connection_info", 1, 1, bf_connection_info, TYPE_OBJ);
     register_function("connection_name_lookup", 1, 2, bf_name_lookup, TYPE_OBJ, TYPE_ANY);
     register_function("listen", 2, 3, bf_listen, TYPE_OBJ, TYPE_ANY, TYPE_MAP);

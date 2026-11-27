@@ -971,6 +971,8 @@ register_numbers(void)
     reseed_rng();
 
     register_function("toint", 1, 1, bf_toint, TYPE_ANY);
+    /* The old name, which LambdaMOO and Stunt databases still use. */
+    register_function("tonum", 1, 1, bf_toint, TYPE_ANY);
     register_function("tofloat", 1, 1, bf_tofloat, TYPE_ANY);
     register_function("min", 1, -1, bf_min, TYPE_NUMERIC);
     register_function("max", 1, -1, bf_max, TYPE_NUMERIC);

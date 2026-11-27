@@ -37,4 +37,14 @@ class TestMiscellaneous < Test::Unit::TestCase
     end
   end
 
+  def test_that_the_old_names_tonum_and_connection_option_still_work
+    run_test_as('programmer') do
+      assert_equal [12, 3, 12], simplify(command(%Q|; return {tonum("12"), tonum(3.7), tonum(#12)}; |))
+      assert_equal E_TYPE, simplify(command(%Q|; return `tonum({}) ! ANY'; |))
+      assert_equal simplify(command(%Q|; return connection_options(player, "binary"); |)),
+                   simplify(command(%Q|; return connection_option(player, "binary"); |))
+      assert_equal E_ARGS, simplify(command(%Q|; return `connection_option(player) ! ANY'; |))
+    end
+  end
+
 end

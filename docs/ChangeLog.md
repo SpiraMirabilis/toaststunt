@@ -30,6 +30,7 @@
 - `sqlite_prepare()`, `sqlite_next_row()`, `sqlite_column_names()` and `sqlite_finalize()` read a result a row at a time. `sqlite_execute()` takes a map of named parameters, `sqlite_open()` a mode (`"rwc"`, `"rw"` or `"ro"`) as its third argument, and `sqlite_info()` (also called `sqlite_status()`) gives more. `sqlite_delete()` removes a database that is not open. See [sqlite.md](Features/sqlite.md).
 - MySQL and MariaDB client built-ins (`mysql_connect()`, `mysql_query()`, `mysql_execute()` and others), which run in background threads and take `?` parameters. See [mysql.md](Features/mysql.md).
 - Programs can call more than 256 built-in functions.
+- `tonum()` and `connection_option(conn, name)` are back for databases that still use them, as other names for `toint()` and `connection_options(conn, name)`.
 
 #### Build
 - The MySQL built-ins are built when the MySQL or MariaDB client library is found; `-DWITH_MYSQL=OFF` leaves them out. Without the SQLite library, the SQLite backend is left out along with the `sqlite_*()` built-ins.
