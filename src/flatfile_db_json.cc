@@ -1233,7 +1233,7 @@ static DB_Version runtime_text_version = current_db_version;
 bool
 FlatFileDatabase::accept_stored_db_version(long long v)
 {
-    if (v != DBV_Bool && v != current_db_version)
+    if (v < DBV_Bool || v > current_db_version)
         return false;
     runtime_text_version = (DB_Version) v;
     return true;
