@@ -283,7 +283,7 @@ send_shutdown_message(const char *message)
         network_send_line(h->nhandle, s.str().c_str(), 1, 1);
 }
 
-static void
+[[noreturn]] static void
 abort_server(void)
 {
     signal(SIGINT, SIG_DFL);

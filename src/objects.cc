@@ -1103,7 +1103,6 @@ static void locate_by_name_callback(Var arglist, Var *ret)
     std::vector<int> tmp;
 
     const int case_matters = arglist.v.list[0].v.num < 2 ? 0 : is_true(arglist.v.list[2]);
-    const int string_length = arglist.v.list[1].v.str.bytes();
 
     const Objid last_objid = db->last_used_objid();
     for (int x = 0; x <= last_objid; x++)

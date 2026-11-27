@@ -1487,6 +1487,8 @@ finish_comparison:
 
                 rhs = POP();
                 lhs = POP();
+                lhs_type = lhs.type;
+                rhs_type = rhs.type;
 
                 if ((lhs.type == TYPE_INT || lhs.type == TYPE_FLOAT)
                         && (rhs.type == TYPE_INT || rhs.type == TYPE_FLOAT))
@@ -1521,11 +1523,6 @@ finish_comparison:
                 } else {
                     ans.type = TYPE_ERR;
                     ans.v.err = E_TYPE;
-                }
-
-                if (ans.type == TYPE_ERR) {
-                    lhs_type = lhs.type;
-                    rhs_type = rhs.type;
                 }
 
                 free_var(rhs);

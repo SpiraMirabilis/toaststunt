@@ -778,8 +778,8 @@ unparse_expr(Stream * str, Expr * expr)
             break;
 
         case EXPR_ASGN:
-	if (expr->e.bin.lhs->kind == EXPR_ID)
-	    var_written(expr->e.bin.lhs->e.id);
+            if (expr->e.bin.lhs->kind == EXPR_ID)
+                var_written(expr->e.bin.lhs->e.id);
             unparse_expr(str, expr->e.bin.lhs);
             stream_add_string(str, " = ");
             unparse_expr(str, expr->e.bin.rhs);
@@ -793,8 +793,8 @@ unparse_expr(Stream * str, Expr * expr)
             break;
 
         case EXPR_ID:
-	if (new_slot(expr->e.id) >= 0)
-	    slot_refs[new_slot(expr->e.id)]++;
+            if (new_slot(expr->e.id) >= 0)
+                slot_refs[new_slot(expr->e.id)]++;
             stream_add_str(str, prog->var_names[expr->e.id]);
             break;
 

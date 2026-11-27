@@ -383,7 +383,7 @@ extern int read_active_connections(DbReader&);
     }														\
 
 /* Called when a fatal error occurs. */
-extern void panic_moo(const char *message);
+[[noreturn]] extern void panic_moo(const char *message);
 
 extern void sqlite_shutdown();
 

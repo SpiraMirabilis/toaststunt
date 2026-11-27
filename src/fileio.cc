@@ -1497,7 +1497,6 @@ bf_file_grep(Var arglist, Byte next, void *vdata, Objid progr)
     const char *line = nullptr;
     int line_num = 0;
     int match_all = 0;
-    int arg_length = 0;
     Var ret, tmp, tmp_name, tmp_num;
 
     if (!file_verify_caller(progr))
@@ -1510,7 +1509,6 @@ bf_file_grep(Var arglist, Byte next, void *vdata, Objid progr)
     {
         tmp_name.type = TYPE_STR;
         tmp_num.type = TYPE_INT;
-        arg_length = arglist.v.list[2].v.str.bytes();
         ret = new_list(0);
 
         if (arglist.v.list[0].v.num >= 3 && is_true(arglist.v.list[3]))
