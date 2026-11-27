@@ -1940,7 +1940,7 @@ write_forked_task(DbWriter& w, forked_task ft)
                  (Num)ROUND(&ft.start_tv), ft.id);
         write_activ_as_pi(w, ft.a);
         write_rt_env(w, ft.program, ft.rt_env,
-                     stored_program_version(w, ft.program, ft.f_index));
+                     stored_program_version(w, ft.program, ft.f_index, false));
         w.write_program(ft.program);
         return;
     }
@@ -1950,7 +1950,7 @@ write_forked_task(DbWriter& w, forked_task ft)
                 (Num)ROUND(&ft.start_tv), ft.id);
     write_activ_as_pi(w, ft.a);
     write_rt_env(w, ft.program, ft.rt_env,
-                 stored_program_version(w, ft.program, ft.f_index));
+                 stored_program_version(w, ft.program, ft.f_index, false));
     w.write_forked_program(ft.program, ft.f_index);
 }
 

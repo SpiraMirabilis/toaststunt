@@ -126,7 +126,8 @@ class DbWriter;
 
 extern void write_activ_as_pi(DbWriter&, activation);
 extern int read_activ_as_pi(DbReader&, activation *);
-extern DB_Version stored_program_version(DbWriter&, Program *, int f_index);
+extern DB_Version stored_program_version(DbWriter&, Program *, int f_index,
+                                         bool keeps_pc);
 void write_rt_env(DbWriter&, Program *, Var * rt_env, DB_Version version);
 int read_rt_env(DbReader&, Str **old_names, Var ** rt_env,
 		int *old_size);

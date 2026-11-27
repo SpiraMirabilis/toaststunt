@@ -3972,7 +3972,8 @@ read_activ_as_pi(DbReader& r, activation * a)
 }
 
 DB_Version
-stored_program_version(DbWriter& w, Program * prog, int f_index)
+stored_program_version(DbWriter& w, Program * prog, int f_index,
+                       bool keeps_pc)
 {
     /* A program compiled as a later version that uses nothing new is
      * the same program in the earliest version that has all it uses,
@@ -3986,6 +3987,19 @@ stored_program_version(DbWriter& w, Program * prog, int f_index)
         return prog->version;
     }
     DB_Version needed = program_needed_version(prog, f_index);
+
+    /* Except for the program counters of an activation (KEEPS_PC).  The
+     * program is read back compiled as the version it is written as,
+     * which has fewer built-in variables (no BYTES or COLOR), so its own
+     * variables get lower slots.  A reference to a variable in a slot
+     * below NUM_READY_VARS is one byte and to any other more, so unless
+     * every slot is below NUM_READY_VARS either way, the code changes
+     * length and the saved program counters point elsewhere.  Such a
+     * program is written as its own version.
+     */
+    if (keeps_pc && needed < prog->version
+        && prog->num_var_names > NUM_READY_VARS)
+        needed = prog->version;
 
     if (needed >= DBV_Source)
         w.set_needs_source();
@@ -4088,7 +4102,7 @@ write_activ(DbWriter& w, activation a)
 {
     Var *v;
 
-    DB_Version version = stored_program_version(w, a.prog, MAIN_VECTOR);
+    DB_Version version = stored_program_version(w, a.prog, MAIN_VECTOR, true);
 
     w.printf("language version %u\n", (unsigned) version);
     w.write_program(a.prog);
