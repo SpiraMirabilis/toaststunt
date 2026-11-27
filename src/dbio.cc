@@ -174,7 +174,13 @@ DbReader::read_var()
 {
     int i, l = read_num();
 
-    if (l == waif_conversion_type && waif_conversion_type != _TYPE_WAIF)
+    if (_stunt_fork) {
+        /* The fork has no waifs or booleans. */
+        if (l == 13)
+            l = _TYPE_BYTES;
+        else if (l == 14)
+            l = TYPE_COLOR;
+    } else if (l == waif_conversion_type && waif_conversion_type != _TYPE_WAIF)
         return db->read_waif(*this);
 
     Var r;

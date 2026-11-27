@@ -3927,7 +3927,7 @@ read_activ_as_pi(DbReader& r, activation * a)
         _this = r.read_var();
     if (r.version() >= DBV_Anon)
         vloc = r.read_var();
-    if (r.version() >= DBV_Threaded)
+    if (r.version() >= DBV_Threaded && !r.stunt_fork())
         a->threaded = r.read_num();
     else
         a->threaded = DEFAULT_THREAD_MODE;
@@ -4159,9 +4159,10 @@ read_activ(DbReader& r, activation * a, int which_vector)
     else if (r.scanf("language version %u\n", &v) != 1) {
         errlog("READ_ACTIV: Malformed language version\n");
         return 0;
-    } else if (version = (DB_Version)v, !check_db_version(version)) {
-        errlog("READ_ACTIV: Unrecognized language version: %d\n",
-               version);
+    } else if (version = (r.stunt_fork() ? stunt_fork_db_version(v)
+                                         : (DB_Version)v),
+               !check_db_version(version)) {
+        errlog("READ_ACTIV: Unrecognized language version: %u\n", v);
         return 0;
     }
     if (!(a->prog = r.read_program(version,

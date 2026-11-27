@@ -304,7 +304,7 @@ FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
 
     o->location = r.read_var();
 
-    if (r.version() >= DBV_Last_Move)
+    if (r.version() >= DBV_Last_Move && !r.stunt_fork())
         if (clear_last_move) {
             r.read_var();
             o->last_move = var_ref(zero);
@@ -859,7 +859,20 @@ FlatFileDatabase::read_db_file(DbReader& r)
     unsigned version;
     if (r.scanf(header_format_string, &version) != 1)
         version = DBV_Prehistory;
-    r.set_version((DB_Version) version);
+    if (stunt_fork_db) {
+        DB_Version v = stunt_fork_db_version(version);
+
+        if (!check_db_version(v)) {
+            errlog("READ_DB_FILE: Unknown stunt-fork DB version number: %u\n",
+                   version);
+            return 0;
+        }
+        oklog("LOADING: (written by the stunt fork, as its version %u)\n",
+              version);
+        r.set_version(v);
+        r.set_stunt_fork(true);
+    } else
+        r.set_version((DB_Version) version);
 
     if (!check_db_version(r.version())) {
         errlog("READ_DB_FILE: Unknown DB version number: %d\n",
@@ -1376,6 +1389,12 @@ FlatFileDatabase::load(void)
     } else {
 	DbReader reader(input_db);
 	loaded = read_db_file(reader);
+	/* The stunt fork's versions 14 and 15 are numbers this server
+	 * uses for other formats. */
+	if (!loaded && !stunt_fork_db
+	    && (reader.version() == 14 || reader.version() == 15))
+	    errlog("DB_LOAD: If the stunt fork wrote this database, "
+		   "load it with --stunt-fork-db.\n");
     }
     if (!loaded) {
 	errlog("DB_LOAD: Cannot load database!\n");

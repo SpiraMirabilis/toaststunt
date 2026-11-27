@@ -55,6 +55,12 @@ extern int clear_last_move;
 				 * from the database should be cleared.
 				 */
 
+extern bool stunt_fork_db;
+				/* True if a text database is to be read as
+				 * one written by the stunt fork (the
+				 * --stunt-fork-db command-line option).
+				 */
+
 /* Base64 with padding (in flatfile_db_json.cc).  The decoder returns
  * false if its input is not valid. */
 extern std::string b64_encode(const unsigned char *s, size_t len);
@@ -69,6 +75,18 @@ public:
     DB_Version version() const { return _version; }
     void set_version(DB_Version v) { _version = v; }
 				/* What DB-format version are we reading? */
+
+    bool stunt_fork() const { return _stunt_fork; }
+    void set_stunt_fork(bool f) { _stunt_fork = f; }
+				/* Was it written by the stunt fork?  Then
+				 * version() is the version of this server
+				 * that the fork's corresponds to (see
+				 * stunt_fork_db_version()), but nothing that
+				 * this server added in its versions 14 to 17
+				 * is there; type codes 13 and 14 are bytes
+				 * and colours; and the program counters of
+				 * tasks are for the fork's code.
+				 */
 
     void read_line(char *s, int n);
 				/* Reads at most N-1 characters through the
@@ -127,6 +145,7 @@ private:
 
     FILE *_in;
     DB_Version _version;
+    bool _stunt_fork = false;
     Stream *_str;
     char _buffer[1024];
 };

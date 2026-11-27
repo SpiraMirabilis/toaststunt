@@ -36,12 +36,13 @@
 
 /* Schema version 1 had no propvals.has_anon and could hold lists and maps
  * as JSON.  Version 2 is the stunt fork's version of what was version 3
- * here: its databases use that server's type codes and database versions,
- * which differ from ToastStunt's, and cannot be loaded yet.  Version 3
+ * here, without last_move: its databases use that server's type codes
+ * and database versions (see stunt_fork_db_version()), and the text in
+ * its runtime table does too.  Version 3
  * stored waifs inside the values that refer to them, numbered in the order
  * a full rewrite reaches them (as the text format does); version 4 gives
- * them rows of their own.  Databases in versions 1 and 3 are loaded in full
- * and rewritten.  Versions 3 and up have "server" = "toaststunt" in their
+ * them rows of their own.  Databases in versions 1, 2 and 3 are loaded in
+ * full and rewritten.  Versions 3 and up have "server" = "toaststunt" in their
  * meta table.
  */
 const int SqliteDatabase::schema_version = 4;
@@ -263,12 +264,9 @@ SqliteDatabase::check_schema(bool *old_format)
     std::string codec;
     sqlite3_int64 version = meta_int("schema_version", -1);
 
-    if (version == 2) {
-	errlog("SQLITE: This is a stunt-fork SQLite database (schema version "
-	       "2), which this server cannot load yet\n");
-	return false;
-    }
-    if (version != schema_version && version != 1 && version != 3) {
+    stunt_fork = version == 2;
+    if (version != schema_version && version != 1 && version != 2
+	&& version != 3) {
 	errlog("SQLITE: Unsupported schema version %lld (expected %d)\n",
 	       (long long) version, schema_version);
 	return false;
@@ -283,7 +281,9 @@ SqliteDatabase::check_schema(bool *old_format)
 	       codec.c_str(), codec_name);
 	return false;
     }
-    if (!accept_stored_db_version(meta_int("db_version", -1))) {
+    if (stunt_fork
+	? !accept_stunt_fork_db_version(meta_int("db_version", -1))
+	: !accept_stored_db_version(meta_int("db_version", -1))) {
 	errlog("SQLITE: Unsupported db_version %lld (expected %d)\n",
 	       (long long) meta_int("db_version", -1), current_db_version);
 	return false;
@@ -296,7 +296,7 @@ SqliteDatabase::check_schema(bool *old_format)
      * database is loaded whole and rewritten once, like the other old
      * formats, and from then on everything stored is UTF-8.
      */
-    if (meta_int("db_version", -1) < DBV_Unicode)
+    if (!stunt_fork && meta_int("db_version", -1) < DBV_Unicode)
 	*old_format = true;
 
     return true;
@@ -350,6 +350,8 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
     Var v;
     int type = (int) s.col_int(type_col);
 
+    if (stunt_fork && (type == 13 || type == 14))
+	type = type == 13 ? _TYPE_BYTES : TYPE_COLOR;
     v.type = TYPE_NONE;
     switch (type) {
     case TYPE_CLEAR:
@@ -488,6 +490,8 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 
     int tag = *p++;
 
+    if (stunt_fork && (tag == 13 || tag == 14))
+	tag = tag == 13 ? _TYPE_BYTES : TYPE_COLOR;
     switch (tag) {
     case TYPE_CLEAR:
 	v.type = TYPE_CLEAR;
@@ -666,8 +670,11 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
     o->nval = 0;
 
     {
-	Stmt s(conn, "SELECT name, flags, owner, location, contents, parents,"
-		     " children, last_move FROM objects WHERE id = ?");
+	Stmt s(conn, stunt_fork
+		     ? "SELECT name, flags, owner, location, contents, parents,"
+		       " children, NULL FROM objects WHERE id = ?"
+		     : "SELECT name, flags, owner, location, contents, parents,"
+		       " children, last_move FROM objects WHERE id = ?");
 
 	s.bind_int(1, rowid);
 	if (s.step() != SQLITE_ROW) {

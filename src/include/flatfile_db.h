@@ -618,6 +618,8 @@ protected:
 				/* Null (after logging) if unparsable; OID and
 				 * INDEX are only used in messages. */
     static bool accept_stored_db_version(long long v);
+    static bool accept_stunt_fork_db_version(long long v);
+				/* for a file the stunt fork wrote */
     static std::string capture_runtime_text(
 	const std::function<void(DbWriter&)>& write);
     static int replay_runtime_text(

@@ -100,6 +100,14 @@ typedef enum {
 #define current_db_version	((DB_Version) (Num_DB_Versions - 1))
 
 extern int check_db_version(DB_Version);
+
+/* The stunt fork's database versions.  Up to 13 (DBV_Anon) they are
+ * Stunt's, as here; its 14 is DBV_Unicode here and its 15 DBV_Source,
+ * without what this server's versions 14 to 17 added (waifs, last_move,
+ * the thread mode of tasks and booleans).  Returns this server's
+ * version for the fork's FORK_VERSION, or Num_DB_Versions if it has
+ * none. */
+extern DB_Version stunt_fork_db_version(unsigned fork_version);
 				/* Returns true iff given version is within the
 				 * known range.
 				 */

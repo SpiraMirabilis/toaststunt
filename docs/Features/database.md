@@ -282,9 +282,9 @@ A database of `db_version` 18 is used as it is; it gets the column
 `verbs.written` and `db_version` 19 when it is first opened for use in
 place.
 
-SQLite databases and JSONL files written by the stunt fork (schema
-version 2, JSONL version 1) number types and versions differently and
-cannot be loaded yet.
+A database the stunt fork wrote (schema version 2) is loaded in full
+and rewritten too; see [Databases from the stunt
+fork](#databases-from-the-stunt-fork).
 
 ### Testing switches
 
@@ -301,3 +301,46 @@ constantly read back; `MOO_SQLITE_EVICT=random` (or `random:SEED`) drops
 a random half, and of some objects only the large values.
 `MOO_SQLITE_LARGE_VALUE=BYTES` changes what counts as a large value (0:
 every string, bytes value, list and map).
+
+## Databases from the stunt fork
+
+The stunt fork, where this server's database formats, Unicode strings,
+bytes, colours and verb source came from, writes the same formats with
+other numbers. Its database version 14 is version 18 here and its 15 is
+19, and its type codes 13 (bytes) and 14 (colours) are 15 and 16 here.
+Its databases have nothing of what ToastStunt added in its versions 14
+to 17: waifs, booleans, `last_move` and the thread mode of tasks.
+
+- **SQLite** databases (schema version 2) and **JSONL** files (format
+  version 1) say that the fork wrote them, and are read as such. An
+  SQLite database is loaded in full and written in this server's
+  schema. If it is converted in place (as both input and output), the
+  fork's file is kept as `input-db.stunt-fork`, which the fork can still
+  run; if that file exists already, the server stops rather than
+  replace the database.
+- **Text** dumps cannot be told apart by their header. Give
+  `--stunt-fork-db` for every text database the fork wrote, whatever its
+  version:
+
+  ```
+  moo --stunt-fork-db fork.db new.db 7777
+  ```
+
+  Without it, a dump the fork wrote as version 14 or 15 fails to load
+  with a reminder.
+
+Objects get an empty `last_move`. Verbs keep their code, and the ones
+with source keep it as written.
+
+### Tasks
+
+Suspended tasks are saved with positions in their program's code, and
+the same program compiles to code of other lengths here. A suspended
+task of the fork's whose code differs fails to load.
+
+### Built-in functions
+
+The fork's `tonum()` and `connection_option()` exist here too.
+`file_version()` and `process_id()` do not: as with any unknown
+function, calls to them compile to `call_function()` and fail when they
+run.

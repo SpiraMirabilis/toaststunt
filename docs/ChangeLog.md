@@ -18,6 +18,7 @@
 - The database can be kept in SQLite. The server then saves only what changed, about once a second, from a background thread, so a checkpoint no longer forks the server and a crash loses only the last second or so. Property values and verb programs are read when first used and can be dropped again under a memory limit (`$server_options.sqlite_cache_mb`) or after an idle time (`$server_options.sqlite_cache_seconds`), so the database need not fit in memory.
 - The database can also be written as JSONL, one JSON object per line.
 - `-S` (`--sqlite`), `-J` (`--jsonl`) and `-T` (`--text`) choose the format of the output database; the input format is detected. See [database.md](Features/database.md).
+- Databases written by the stunt fork load: its SQLite and JSONL files as they are, its text dumps with `--stunt-fork-db`.
 
 #### Language
 - Strings are Unicode text: `length()`, indexes, ranges and the positions built-ins take and return count characters. String literals have the escapes `\n`, `\r`, `\t`, `\e`, `\0`, `\xHH` and `\u{H...}`, and comparison ignores case for all of Unicode. Connections and text files have an encoding (`set_connection_option(conn, "encoding", ...)`; UTF-8 by default). See [unicode.md](Features/unicode.md).

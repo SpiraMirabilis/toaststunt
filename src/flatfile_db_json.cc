@@ -96,9 +96,12 @@
 
 static const char *json_format_name = "stunt-jsonl";
 static const int json_format_version = 2;
-				/* Version 1 is the stunt fork's format, whose
-				 * db_version numbers and value tags differ
-				 * from ToastStunt's. */
+static const int stunt_fork_json_format_version = 1;
+				/* The stunt fork's format: no last_move, and
+				 * its db_version numbers (see
+				 * stunt_fork_db_version()), which the text in
+				 * the runtime record uses too.  Its values are
+				 * tagged by name, as here. */
 
 
 /*********** Generation ***********/
@@ -1254,6 +1257,8 @@ FlatFileDatabase::json_value(const JNode& n)
  * DBV_Unicode must not have its strings decoded.)
  */
 static DB_Version runtime_text_version = current_db_version;
+static bool runtime_text_stunt_fork = false;
+				/* and whether the stunt fork wrote it */
 
 /* Is DB format version V one whose JSONL and SQLite files we can load?
  * Remembers it for the runtime-state text.
@@ -1264,6 +1269,24 @@ FlatFileDatabase::accept_stored_db_version(long long v)
     if (v < DBV_Bool || v > current_db_version)
         return false;
     runtime_text_version = (DB_Version) v;
+    runtime_text_stunt_fork = false;
+    return true;
+}
+
+/* The same for a file the stunt fork wrote, whose version V is the fork's
+ * (see stunt_fork_db_version()).
+ */
+bool
+FlatFileDatabase::accept_stunt_fork_db_version(long long v)
+{
+    DB_Version version;
+
+    if (v < DBV_Anon || v > 15
+        || !check_db_version(version = stunt_fork_db_version((unsigned) v)))
+        return false;
+    oklog("LOADING: (written by the stunt fork, as its version %lld)\n", v);
+    runtime_text_version = version;
+    runtime_text_stunt_fork = true;
     return true;
 }
 
@@ -1283,6 +1306,7 @@ replay_runtime(const std::function<int(DbReader&)>& read,
 	return 0;
     {
 	DbReader r(mem, runtime_text_version);
+	r.set_stunt_fork(runtime_text_stunt_fork);
 	ok = read(r);
     }
     fclose(mem);
@@ -1319,7 +1343,10 @@ FlatFileDatabase::json_read_object(const JNode& rec, Object *o, bool anonymous,
     o->flags = int_field(rec, "flags");
     o->owner = int_field(rec, "owner");
     o->location = json_value(need(rec, "location"));
-    if (clear_last_move) {
+    if (!rec.get("last_move") && runtime_text_stunt_fork)
+	/* The stunt fork has no last_move. */
+	o->last_move = clear_last_move ? var_ref(zero) : new_map();
+    else if (clear_last_move) {
 	Var ignored = json_value(need(rec, "last_move"));
 
 	free_var(ignored);
@@ -1529,9 +1556,12 @@ FlatFileDatabase::read_json_file(FILE *f)
 	    || as_moo_string(need(rec, "t")) != "header"
 	    || as_moo_string(need(rec, "format")) != json_format_name)
 	    throw json_load_error("not a stunt-jsonl header");
-	if (int_field(rec, "version") != json_format_version)
+	if (int_field(rec, "version") == stunt_fork_json_format_version) {
+	    if (!accept_stunt_fork_db_version(int_field(rec, "db_version")))
+		throw json_load_error("unsupported db_version");
+	} else if (int_field(rec, "version") != json_format_version)
 	    throw json_load_error("unsupported stunt-jsonl version");
-	if (!accept_stored_db_version(int_field(rec, "db_version")))
+	else if (!accept_stored_db_version(int_field(rec, "db_version")))
 	    throw json_load_error("unsupported db_version");
 
 	const JNode& users = need(rec, "users");

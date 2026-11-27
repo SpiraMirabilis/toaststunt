@@ -1020,6 +1020,23 @@ SqliteDatabase::create_new_db(void)
 	return false;
     }
 
+    if (!keep_input_as.empty()) {
+	struct stat st;
+
+	if (stat(keep_input_as.c_str(), &st) == 0) {
+	    errlog("SQLITE: Not replacing %s: %s exists\n", db_path,
+		   keep_input_as.c_str());
+	    remove_db_files(tmp);
+	    return false;
+	}
+	if (rename(db_path, keep_input_as.c_str()) != 0) {
+	    log_perror("Keeping the stunt fork's SQLite database");
+	    remove_db_files(tmp);
+	    return false;
+	}
+	oklog("CONVERTING: the stunt fork's database is kept as %s\n",
+	      keep_input_as.c_str());
+    }
     remove((std::string(db_path) + "-wal").c_str());
     remove((std::string(db_path) + "-shm").c_str());
     if (rename(tmp.c_str(), db_path) != 0) {
@@ -1392,6 +1409,10 @@ SqliteDatabase::load(void)
 	    errlog("SQLITE: %s\n", conn.error.c_str());
 	ok = ok && check_schema(&old_format);
 	lazy = !flat_mode && !old_format;
+	if (ok && stunt_fork && in_place)
+	    /* It is rewritten as this server's; keep the original, which
+	     * the fork can still run. */
+	    keep_input_as = std::string(db_path) + ".stunt-fork";
 	rebuild = !lazy;
 	if (ok && lazy && !in_place) {
 	    /* Work on a copy, which becomes the output file once it has

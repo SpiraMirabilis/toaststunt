@@ -132,6 +132,7 @@ const char *default_key_path = DEFAULT_TLS_KEY;
 #endif
 
 int clear_last_move = false;
+bool stunt_fork_db = false;
 char *bind_ipv4 = nullptr;
 char *bind_ipv6 = nullptr;
 char *file_subdir = FILE_SUBDIR;
@@ -2018,6 +2019,7 @@ print_usage()
     fprintf(stderr, "  %-20s %s\n", "-T, --text", "write the database in text format");
     fprintf(stderr, "  %-20s %s\n", "", "(the input format is detected; by default an SQLite database");
     fprintf(stderr, "  %-20s %s\n", "", "is written as SQLite, anything else as text)");
+    fprintf(stderr, "  %-20s %s\n", "    --stunt-fork-db", "read a text database written by the stunt fork");
     fprintf(stderr, "  %-20s %s\n", "-f, --start-script", "file to load and pass to `#0:do_start_script()'");
     fprintf(stderr, "  %-20s %s\n", "-c, --start-line", "line to pass to `#0:do_start_script()'");
     fprintf(stderr, "\nDIRECTORY OPTIONS\n");
@@ -2091,6 +2093,7 @@ main(int argc, char **argv)
         {"jsonl",           no_argument,        nullptr,            'J'},
         {"sqlite",          no_argument,        nullptr,            'S'},
         {"text",            no_argument,        nullptr,            'T'},
+        {"stunt-fork-db",   no_argument,        nullptr,            'F'},
         {"outbound",        no_argument,        nullptr,            'o'},
         {"no-outbound",     no_argument,        nullptr,            'O'},
         {"no-ipv6",         no_argument,        nullptr,            '3'},
@@ -2150,6 +2153,10 @@ main(int argc, char **argv)
 
             case 'm':                   /* --clear-move; clear all last_move properties and don't set new ones */
                 clear_last_move = true;
+                break;
+
+            case 'F':                   /* --stunt-fork-db; the text database was written by the stunt fork */
+                stunt_fork_db = true;
                 break;
 
             case 'J':                   /* --jsonl; write the database in JSONL format */

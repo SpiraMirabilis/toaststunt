@@ -486,6 +486,12 @@ private:
     bool positional_waifs = false;	/* loading an older database, which
 					 * stored waifs as the text format
 					 * does */
+    bool stunt_fork = false;		/* loading a database the stunt fork
+					 * wrote (schema version 2): no
+					 * last_move, and its type codes 13
+					 * and 14 are bytes and colours */
+    std::string keep_input_as;		/* where create_new_db() moves the
+					 * input it replaces, if anywhere */
     std::string last_runtime[3];	/* as last committed */
     bool runtime_written = false;
     std::string last_meta;		/* meta_fingerprint() as last written */

@@ -252,3 +252,15 @@ check_db_version(DB_Version version)
 {
     return version < Num_DB_Versions;
 }
+
+DB_Version
+stunt_fork_db_version(unsigned fork_version)
+{
+    if (fork_version <= DBV_Anon)
+        return (DB_Version) fork_version;
+    if (fork_version == 14)
+        return DBV_Unicode;
+    if (fork_version == 15)
+        return DBV_Source;
+    return Num_DB_Versions;
+}
