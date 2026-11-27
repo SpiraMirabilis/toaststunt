@@ -74,7 +74,7 @@ extern Var read_waif(DbReader&);
 				 * in full where a dump first reaches it and
 				 * referred to by that position after that. */
 
-/* For a backend that stores waifs by identity instead (see sqlite_db.cc).
+/* For a backend that stores waifs by identity instead (see paged_db.cc).
  */
 extern void waif_props(Waif *, std::vector<std::pair<Str, Var>>& out);
 				/* Appends the name and value (both borrowed)

@@ -1,11 +1,16 @@
 /*****************************************************************************
- * The SQLite database backend.
+ * The incremental database backend, PagedDatabase.
  *
  * The object graph lives in memory exactly as in the flat-file backend,
  * whose semantics this class inherits unchanged.  Instead of dumping
- * the whole graph to a text file, it persists it to an SQLite database.
+ * the whole graph to a text file, it persists it to a database on disk
+ * through a storage engine (a DbStore, see db_store.h): SQLite
+ * (sqlite_store.cc) or libmdbx (mdbx_store.cc).  This class decides what
+ * is written and when, and what is kept loaded; the store knows the layout
+ * on disk.  What follows describes the SQLite store, whose layout is the
+ * model; mdbx_store.cc describes where libmdbx differs.
  *
- * Schema (see sqlite_db_codec.cc):
+ * Schema (see sqlite_store.cc):
  *   meta(key, value)            schema/codec/db versions, server, last
  *                               used objid, users, next anonymous object
  *                               and waif numbers
@@ -28,9 +33,9 @@
  * anonymous object by number, and `has_waif' if it refers to a waif.
  *
  * A database is always used in place.  If the output file is not the input
- * file, the input is first copied to it; a text or JSONL input, or an
- * SQLite database in an older format, is loaded in full and written out as
- * a new database.
+ * file, the input is first copied to it; a text or JSONL input, a database
+ * of the other engine, or one in an older format, is loaded in full and
+ * written out as a new database.
  *
  * Anonymous objects get a persistent number the first time a value written
  * to the database refers to them, and are stored like other objects.  Once
@@ -47,9 +52,9 @@
  *
  * Changes are written incrementally.  The change hooks of FlatFileDatabase
  * record which parts of which objects changed.  At most once per commit
- * interval (MOO_SQLITE_COMMIT_INTERVAL seconds, default 1), flush(), which
+ * interval (MOO_DB_COMMIT_INTERVAL seconds, default 1), flush(), which
  * runs between tasks, takes a snapshot of the changed rows and the runtime
- * state as a Batch: scalars are copied, and strings and values are held by
+ * state as a DbBatch: scalars are copied, and strings and values are held by
  * reference, which (since values are copy-on-write) keeps them unchanged.
  * A writer thread then encodes the batch and commits it in one transaction
  * while the server carries on.  One batch is in flight at a time; changes
@@ -60,8 +65,8 @@
  * Verb programs are loaded lazily: loading an object reads its verbs
  * without their code, which is read and compiled when the program is first
  * needed (see fault_program() in flatfile_db.h).  Writing such a verb
- * out again copies the stored source.  The main thread reads through its
- * own connection, which WAL mode lets it do while the writer commits.  A
+ * out again copies the stored source.  The main thread reads through the
+ * store's reading side, which it can do while the writer commits.  A
  * verb whose program is unloaded is unchanged since it was read or last
  * committed, and (see delete_verb()) still at the same position, so the
  * committed row is current.  Anonymous objects are always loaded in full,
@@ -81,22 +86,22 @@
  * unload_propvals() is the inverse of loading.
  *
  * Large values (strings, lists and maps stored in more than `large_value'
- * bytes, MOO_SQLITE_LARGE_VALUE) are left out when an object's values are
+ * bytes, MOO_DB_LARGE_VALUE) are left out when an object's values are
  * loaded, unless they refer to anonymous objects: so the pins above are
  * unaffected.  Their slots hold a value of type TYPE_UNLOADED until the
  * value itself is read (fault_value()), and loaded large values (PV_LARGE,
  * judged by their size in memory) are unloaded one by one, with a second
  * chance bit of their own (evict_large()).
  *
- * With a cache limit ($server_options.sqlite_cache_mb, or by default
- * MOO_SQLITE_CACHE_MB; megabytes), flush() unloads values and programs
+ * With a cache limit ($server_options.db_cache_mb, or by default
+ * MOO_DB_CACHE_MB; megabytes), flush() unloads values and programs
  * again while the loaded ones take more than that, choosing by a clock
  * (second chance) sweep over the objects.  Only what is certain to be on
  * disk as it is in memory is unloaded: never an object with uncommitted
  * changes or in the batch in flight, and nothing at all while a change is
  * pending that affects the stored form of objects not themselves marked
  * as changed.  Unloading happens only in flush(), that is, between tasks.
- * MOO_SQLITE_EVICT=all or =random[:seed] unloads all (or a random half)
+ * MOO_DB_EVICT=all or =random[:seed] unloads all (or a random half)
  * of what it can at every flush(), for testing.  A limit below what the
  * server keeps using makes it load the same values and programs over and
  * over; check_thrashing() logs a warning when, within a minute, a quarter
@@ -104,28 +109,36 @@
  * unloaded it.
  *
  * The alternative to a limit is an idle time
- * ($server_options.sqlite_cache_seconds, MOO_SQLITE_CACHE_SECONDS):
+ * ($server_options.db_cache_seconds, MOO_DB_CACHE_SECONDS):
  * evict_idle() then looks at every object a few times per idle time and
  * unloads what was not used the last `idle_sweeps' times it looked, under
  * the same conditions.  Nothing records when something was used: objects
  * and large values count the looks since (`Object::idle', PV_IDLE_*).
  *
- * The writer thread only reads batches and talks to SQLite.  Everything
+ * The writer thread only reads batches and talks to the store.  Everything
  * else (reference counts, anonymous objects, logging, mymalloc()) stays on
  * the main thread, which also releases a batch once it is done.
  *
- * With MOO_SQLITE_AUDIT=1, every batch is waited for and the database then
+ * With MOO_DB_AUDIT=1, every batch is waited for and the database then
  * compared with a full rewrite of the in-memory database; with
- * MOO_SQLITE_AUDIT=final, commits stay concurrent and the comparison is
+ * MOO_DB_AUDIT=final, commits stay concurrent and the comparison is
  * made once, at shutdown (for testing).
  *
- * This header is private to the sqlite_db*.cc files.
+ * The server options and environment variables above were named for
+ * SQLite before there was a second engine: $server_options.sqlite_cache_mb
+ * and .sqlite_cache_seconds, and MOO_SQLITE_* for each MOO_DB_*, are still
+ * read when the new name is not set.
+ *
+ * This header is private to paged_db.cc and the stores.
  *****************************************************************************/
 
-#ifndef SqliteDatabase_h
-#define SqliteDatabase_h 1
+#ifndef PagedDatabase_h
+#define PagedDatabase_h 1
+
+#include <stdint.h>
 
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -134,173 +147,14 @@
 #include <unordered_set>
 #include <vector>
 
-#include <sqlite3.h>
-
+#include "db_store.h"
 #include "flatfile_db.h"
 
-/* An SQLite connection with a cache of prepared statements.  A connection
- * is used by one thread at a time.  Errors are recorded in `error' rather
- * than logged, since the writer thread must not log.
- */
-class SqlConn
+class PagedDatabase : public FlatFileDatabase
 {
 public:
-    ~SqlConn() { close(); }
-
-    bool open(const char *path, bool create);
-    void close(void);
-    bool is_open(void) const { return h != nullptr; }
-    bool exec(const char *sql);
-    void fail(const char *what);
-
-    sqlite3 *h = nullptr;
-    std::unordered_map<const char *, sqlite3_stmt *> stmts;
-    std::unordered_set<sqlite3_stmt *> busy;
-    size_t bytes = 0;			/* bound so far (statistics) */
-    std::string error;			/* the first error since cleared */
-};
-
-/* A prepared statement, reset when it goes out of scope.  Statements are
- * cached by the address of their SQL text, which must therefore be a
- * string literal.
- */
-class Stmt
-{
-public:
-    Stmt(SqlConn& c, const char *sql);
-    ~Stmt();
-
-    void bind_int(int i, sqlite3_int64 v) { sqlite3_bind_int64(st, i, v); }
-    void bind_double(int i, double v) { sqlite3_bind_double(st, i, v); }
-    void bind_null(int i) { sqlite3_bind_null(st, i); }
-    void bind_text(int i, const char *t) {
-	sqlite3_bind_text(st, i, t, -1, SQLITE_TRANSIENT);
-    }
-    void bind_text(int i, const std::string& t) {
-	c.bytes += t.size();
-	sqlite3_bind_text64(st, i, t.data(), t.size(), SQLITE_TRANSIENT,
-			    SQLITE_UTF8);
-    }
-    void bind_blob(int i, const void *p, size_t n) {
-	c.bytes += n;
-	sqlite3_bind_blob64(st, i, p, n, SQLITE_TRANSIENT);
-    }
-
-    int step(void) { return st ? sqlite3_step(st) : SQLITE_ERROR; }
-    bool done(void);		/* steps a statement that returns no rows,
-				 * then resets it for reuse */
-
-    sqlite3_int64 col_int(int i) { return sqlite3_column_int64(st, i); }
-    int col_type(int i) { return sqlite3_column_type(st, i); }
-    double col_double(int i) { return sqlite3_column_double(st, i); }
-    bool col_null(int i) { return sqlite3_column_type(st, i) == SQLITE_NULL; }
-    std::string col_blob(int i) {
-	const void *p = sqlite3_column_blob(st, i);
-	int n = sqlite3_column_bytes(st, i);
-	return p ? std::string((const char *) p, n) : std::string();
-    }
-
-private:
-    SqlConn& c;
-    sqlite3_stmt *st;
-    bool owned;			/* prepared just for this use */
-};
-
-/* A snapshot of changes to be written in one transaction.  Built and
- * released on the main thread; between those, only read (by the writer).
- * Strings and Vars are references owned by the batch.
- */
-struct Batch {
-    struct ObjRow {
-	sqlite3_int64 id;
-	Str name;
-	int flags;
-	Objid owner, location;
-	Var contents, parents, children, last_move;
-    };
-    struct VerbRow {
-	sqlite3_int64 object;
-	int idx;
-	Str names;
-	Objid owner;
-	int flags, dobj, prep, iobj;
-	bool has_code;
-	bool written;		/* `code' is the text as it was written */
-	std::string code;
-    };
-    struct PropdefRow {
-	sqlite3_int64 object;
-	int idx;
-	Str name;
-    };
-    struct PropvalRow {
-	sqlite3_int64 object, definer;
-	Str name;
-	Objid owner;
-	int perms;
-	Var value;
-    };
-    struct WaifRow {
-	sqlite3_int64 id;
-	Objid _class, owner;
-	std::vector<std::pair<Str, Var> > props;	/* name, value */
-    };
-    struct Delete {
-	sqlite3_int64 rowid;
-	unsigned parts;			/* CH_* */
-    };
-
-    /* What to write, in this order. */
-    bool full = false;			/* first delete everything */
-    bool write_runtime = false;
-    std::string runtime[3];
-    std::vector<Delete> deletes;
-    std::vector<ObjRow> objs;
-    std::vector<VerbRow> verbs;
-    std::vector<PropdefRow> propdefs;
-    std::vector<PropvalRow> propvals;
-    std::vector<sqlite3_int64> waif_deletes;
-    std::vector<WaifRow> waifs;
-    std::vector<Objid> owner_fixups;	/* stored values owned by these
-					 * are made ownerless, first */
-    bool write_meta = false;
-    std::vector<std::pair<std::string, std::string> > meta_text;
-    std::vector<std::pair<std::string, sqlite3_int64> > meta_int;
-    bool checkpoint = false;		/* also checkpoint the WAL */
-
-    /* How the writer encodes references to anonymous objects and waifs.
-     * (The waifs are kept alive by the values that refer to them.) */
-    std::unordered_map<Object *, Objid> anon_refs;
-    std::unordered_map<Waif *, sqlite3_int64> waif_refs;
-
-    /* Results, set by whoever runs the batch. */
-    bool ok = false;
-    std::string error;
-    double write_seconds = 0, encode_seconds = 0;
-    size_t bytes = 0;
-
-    /* Main-thread bookkeeping for when the batch completes. */
-    double snapshot_seconds = 0;
-    const char *reason = "";
-    size_t nchanged = 0;
-    bool everything = false;		/* was everything_changed */
-    std::unordered_map<Object *, unsigned> work_parts;
-    std::unordered_map<Object *, std::set<int> > work_slots, work_verbs;
-    std::set<sqlite3_int64> deleted;
-    std::vector<Object *> gone;
-    std::vector<Object *> numbered;	/* anonymous objects first numbered */
-    std::unordered_set<Waif *> work_waifs;	/* changed waifs taken */
-    std::vector<Waif *> numbered_waifs;	/* waifs first numbered */
-    std::set<sqlite3_int64> deleted_waifs;
-    std::unordered_set<Waif *> written_waifs;	/* by a full batch */
-    std::string meta_fp;
-};
-
-class SqliteDatabase : public FlatFileDatabase
-{
-public:
-    SqliteDatabase() {}
-    virtual ~SqliteDatabase();
+    explicit PagedDatabase(const char *default_format);
+    virtual ~PagedDatabase();
 
     const char *usage_string(void) override;
     int initialize(int *pargc, char ***pargv) override;
@@ -311,6 +165,7 @@ public:
     void shutdown(void) override;
     int set_dump_format(const char *format) override;
     void set_cache_limit(int megabytes, int idle_seconds) override;
+    void set_compression(int enabled) override;
 
     Var read_anonymous(DbReader& reader) override;
     void write_anonymous(DbWriter& writer, Var v) override;
@@ -319,6 +174,79 @@ public:
     void write_waif(DbWriter& writer, Var v) override;
     void note_waif_changed(Waif *w) override;
     void note_waif_freed(Waif *w) override;
+
+    /*********** For the stores (main thread only) ***********/
+
+    int64_t rowid_of(Object *o);
+    long large_value_threshold(void) const { return large_value; }
+    uint64_t property_layout_hash(Object *o);
+    uint64_t property_layout_hash(Object *o, int64_t rowid,
+				  const std::vector<std::pair<Object *, int> >& layout);
+    void get_property_layout(Object *o,
+			     std::vector<std::pair<Object *, int> >& out) {
+	priv_property_layout(o, out);
+    }
+
+    /* Decoding stored values. */
+    Var resolve_anon_id(int64_t id) { return anon_from_ref_id((Objid) id); }
+    Var resolve_waif_id(int64_t id) { return waif_from_ref_id(id); }
+    bool load_json_decode(const std::string& text, Var *out) {
+	return json_decode_value(text, out);
+    }
+    Program *load_compile_source(const std::string& source, bool written,
+				 Objid oid, int index) {
+	return program_from_source(source, written, oid, index);
+    }
+    static Program *unloaded_program_sentinel(void) { return unloaded_program; }
+    bool load_place_propvals(Object *o, std::vector<PendingPropval>& pending,
+			     size_t begin, size_t end) {
+	return json_place_propvals(o, pending, begin, end);
+    }
+
+    /* What check_schema() found. */
+    static bool load_accept_db_version(long long v) {
+	return accept_stored_db_version(v);
+    }
+    static bool load_accept_stunt_fork_db_version(long long v) {
+	return accept_stunt_fork_db_version(v);
+    }
+    void set_positional_waifs(bool on) { positional_waifs = on; }
+
+    /* For load_db(), in the order it uses them. */
+    void set_next_anon(int64_t n) { next_anon = n; }
+    void set_next_waif(int64_t n) { next_waif = n; }
+    void load_set_all_users(Var users) { priv_set_all_users(users); }
+    void register_anon_slot(int64_t anon_num, Objid slot) {
+	anon_slot[anon_num] = slot;
+    }
+    Objid lookup_anon_slot(int64_t anon_num) const {
+	auto it = anon_slot.find(anon_num);
+	return it == anon_slot.end() ? NOTHING : it->second;
+    }
+    void set_loading_io(bool on) { store_io = loading = on; }
+    bool load_positional_waifs(void) const { return positional_waifs; }
+    void load_begin_waifs(void);
+    void load_register_waif(int64_t id, Objid _class, Objid owner);
+    int load_replay_runtime(int which, const std::string& text);
+    Object *load_new_permanent_object(Objid oid);
+    void load_pad_recycled(Objid up_to);
+    Object *load_object_by_slot(Objid slot) {
+	return (slot >= 0 && slot < max_objects) ? objects[slot] : nullptr;
+    }
+    Num load_num_objects(void) const { return num_objects; }
+    Propdef load_new_propdef(Str name) { return priv_new_propdef(name); }
+    void load_link_anon_parents(Object *o);
+    void load_set_program(Object *o, int index, Program *program);
+    bool load_waif_props(int64_t id,
+			 std::vector<std::pair<std::string, Var> >&& props);
+    void pin_refs_for_object(Object *o, Var v);
+    bool load_validate_hierarchies(void) { return ng_validate_hierarchies(); }
+    void load_finish_waifs(bool ok);
+    void finalize_loaded_anons(const std::vector<int64_t>& anon_rows,
+			       const std::vector<bool>& anon_loaded,
+			       Objid last);
+    void load_finish(void);
+    void clear_anon_slots(void) { anon_slot.clear(); }
 
 protected:
     Objid anon_ref_id(Var v) override;
@@ -342,48 +270,31 @@ protected:
     std::string stored_source(Object *o, int index, bool *written) override;
 
 private:
-    /* Lifecycle, batches and the writer thread (sqlite_db.cc) */
+    /* Lifecycle, batches and the writer thread */
     bool create_new_db(void);
-    bool copy_db(const char *from, const std::string& to);
-    Batch *build_batch(bool full, bool audit);
-    void snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
+    DbBatch *build_batch(bool full, bool audit);
+    void snapshot_object(DbBatch& b, Object *o, int64_t rowid,
 			 unsigned parts, const std::set<int> *slots,
 			 const std::set<int> *verbs);
-    Var snapshot_value(Batch& b, Var v);
-    void snapshot_waif(Batch& b, Waif *w);
-    void number_refs(Batch& b, Var v);
-    bool finish_batch(Batch *b);
-    void restore_changes(Batch *b);
+    Var snapshot_value(DbBatch& b, Var v);
+    void snapshot_waif(DbBatch& b, Waif *w);
+    void number_refs(DbBatch& b, Var v);
+    bool finish_batch(DbBatch *b);
+    void restore_changes(DbBatch *b);
     void forget_in_flight(Object *o);
     void forget_waif_in_flight(Waif *w);
-    void release_batch(Batch *b, bool unchanged = false);
-    void submit(Batch *b);
-    Batch *reap(bool wait);
+    void release_batch(DbBatch *b, bool unchanged = false);
+    void submit(DbBatch *b);
+    DbBatch *reap(bool wait);
     bool commit(const char *reason, bool wait, bool checkpoint);
-    bool run_sync(Batch *b, SqlConn& c);
     void writer_main(void);
     bool start_writer(void);
     void stop_writer(void);
     std::string meta_fingerprint(void);
     bool audit(void);
+    const char *tag(void) const { return store ? store->log_tag() : "DB"; }
 
-    /* Schema, codec and loading (sqlite_db_codec.cc) */
-    static bool create_schema(SqlConn& c);
-    bool check_schema(bool *old_format);
-    bool upgrade_db_version(void);
-    static const int schema_version;
-    sqlite3_int64 meta_int(const char *key, sqlite3_int64 dflt);
-    Var column_value(Stmt& s, int type_col);
-    bool bin_get(const unsigned char *&p, const unsigned char *end, Var *out,
-		 int depth);
-    bool bin_decode_value(const std::string& blob, Var *out);
-    static const char *const codec_name;
-    bool read_object(Object *o, sqlite3_int64 rowid,
-		     std::vector<PendingPropval>& pending);
-    bool read_propvals(Object *o, sqlite3_int64 rowid,
-		       std::vector<PendingPropval>& pending,
-		       bool skip_large = false);
-    bool read_pins(void);
+    /* Pins, loading on demand and unloading */
     void collect_refs(Var v, std::vector<Var>& out, bool *unstorable);
     void release_pins(Object *o);
     bool unload_propvals(Object *o);
@@ -399,43 +310,35 @@ private:
     void evict(void);
     void note_load(Object *o, size_t bytes);
     void check_thrashing(time_t now);
-    bool read_code(sqlite3_int64 rowid, int index, std::string *source,
-		   bool *written);
-    int has_written_col = -1;	/* does `verbs' have `written'?  -1: ask */
-    bool load_program(Object *o, int index, sqlite3_int64 rowid);
-    bool load_db(void);
-    static int bind_value(Stmt& s, int type_col, Var v, Batch& b);
-    static bool run_batch(SqlConn& c, Batch& b);
-    sqlite3_int64 rowid_of(Object *o);
+    bool load_program(Object *o, int index, int64_t rowid);
     bool anon_still_valid(Object *o);
-    sqlite3_int64 waif_ref_id(Waif *w);
-    Var waif_from_ref_id(sqlite3_int64 id);
+    int64_t waif_ref_id(Waif *w);
+    Var waif_from_ref_id(int64_t id);
 
     /* Files and mode. */
-    char *db_path = nullptr;		/* the SQLite database we write */
-    bool input_is_sqlite = false;
+    char *db_path = nullptr;		/* the database we write */
+    std::string input_format;		/* "flatfile", "sqlite" or "mdbx" */
+    std::string output_format;		/* "sqlite" or "mdbx" */
     bool flat_mode = false;		/* writing text or JSONL instead */
-    SqlConn conn;			/* main thread: loading, and reading
-					 * what was left unloaded */
+    std::unique_ptr<DbStore> store;	/* of the database we write */
     bool lazy = false;			/* leave what we can unloaded */
 
-    /* The writer thread and its connection. */
+    /* The writer thread. */
     std::thread writer;
-    SqlConn wconn;
     std::mutex mu;
     std::condition_variable cv;
-    Batch *pending = nullptr;		/* handed to the writer */
-    Batch *completed = nullptr;		/* finished by the writer */
+    DbBatch *pending = nullptr;		/* handed to the writer */
+    DbBatch *completed = nullptr;	/* finished by the writer */
     bool stopping = false;
-    Batch *in_flight = nullptr;		/* submitted and not yet reaped */
+    DbBatch *in_flight = nullptr;	/* submitted and not yet reaped */
     bool checkpoint_wanted = false;
 
     /* Anonymous objects. */
-    std::unordered_map<Object *, sqlite3_int64> anon_numbers;
+    std::unordered_map<Object *, int64_t> anon_numbers;
     std::unordered_set<Object *> anon_retired;	/* numbered, but invalid
 					 * and no longer stored */
-    sqlite3_int64 next_anon = 1;
-    bool sqlite_io = false;		/* reading or writing the database,
+    int64_t next_anon = 1;
+    bool store_io = false;		/* reading or writing the database,
 					 * as opposed to a text dump */
     bool full_pass = false;		/* writing every object */
     bool audit_pass = false;		/* building the audit copy */
@@ -443,14 +346,14 @@ private:
     std::vector<Object *> anon_queue;	/* referenced, still to snapshot */
 
     /* While loading: anonymous object number -> load slot. */
-    std::unordered_map<sqlite3_int64, Objid> anon_slot;
+    std::unordered_map<int64_t, Objid> anon_slot;
     bool loading = false;
 
     /* The inverse of anon_numbers, for values loaded later. */
-    std::unordered_map<sqlite3_int64, Object *> anon_by_number;
+    std::unordered_map<int64_t, Object *> anon_by_number;
 
     /* For each object whose property values are unloaded, a reference to
-     * every anonymous object that the stored values refer to.
+     * every anonymous object and waif that the stored values refer to.
      */
     std::unordered_map<Object *, std::vector<Var> > ref_pins;
 
@@ -462,16 +365,16 @@ private:
     };
     bool tracking = false;		/* recording changes */
     std::unordered_map<Object *, Dirty> dirty;
-    std::set<sqlite3_int64> deleted_rows;
+    std::set<int64_t> deleted_rows;
     bool everything_changed = false;
 
     /* Waifs (see waif_ref_id()). */
-    std::unordered_map<Waif *, sqlite3_int64> waif_numbers;
-    sqlite3_int64 next_waif = 1;
+    std::unordered_map<Waif *, int64_t> waif_numbers;
+    int64_t next_waif = 1;
     std::unordered_set<Waif *> waif_queued;
     std::vector<Waif *> waif_queue;	/* referenced, still to snapshot */
     std::unordered_set<Waif *> waif_dirty;	/* changed since the last batch */
-    std::set<sqlite3_int64> deleted_waifs;	/* freed since the last batch */
+    std::set<int64_t> deleted_waifs;	/* freed since the last batch */
     std::unordered_set<Objid> waif_classes_changed;	/* whose waifs may
 					 * need bringing up to date */
 
@@ -481,20 +384,32 @@ private:
      */
     std::vector<Objid> owner_fixups;	/* not yet in a batch */
     std::multiset<Objid> owner_fixups_uncommitted;
-    std::unordered_map<sqlite3_int64, Var> waif_slot;	/* while loading */
-    std::unordered_map<sqlite3_int64, Waif *> waif_by_number;
+    std::unordered_map<int64_t, Var> waif_slot;	/* while loading */
+    std::vector<std::pair<Waif *, std::vector<std::pair<std::string, Var> > > >
+	waif_values;			/* while loading: to be restored once
+					 * the classes are loaded */
+    std::unordered_map<int64_t, Waif *> waif_by_number;
     bool positional_waifs = false;	/* loading an older database, which
 					 * stored waifs as the text format
 					 * does */
-    bool stunt_fork = false;		/* loading a database the stunt fork
-					 * wrote (schema version 2): no
-					 * last_move, and its type codes 13
-					 * and 14 are bytes and colours */
     std::string keep_input_as;		/* where create_new_db() moves the
 					 * input it replaces, if anywhere */
+    std::vector<std::string> input_sidecars;	/* the suffixes of the files
+					 * next to an input that
+					 * create_new_db() replaces */
     std::string last_runtime[3];	/* as last committed */
     bool runtime_written = false;
     std::string last_meta;		/* meta_fingerprint() as last written */
+
+    /* Compression of the values stored on their own, for a store that
+     * supports it ($server_options.db_compress, MOO_MDBX_COMPRESS).
+     */
+    int default_compress = -1;		/* MOO_MDBX_COMPRESS; -1: the
+					 * store's default */
+    bool desired_compress = true;
+    bool compress_initialized = false;
+    bool recompress_pending = false;	/* the next batch converts what is
+					 * stored */
 
     /* The cache: the property values and verb programs of permanent
      * objects that are loaded.  What is unchanged since it was loaded or
@@ -502,8 +417,8 @@ private:
      */
     size_t cache_bytes = 0;		/* sum of the objects' *_bytes */
     size_t cache_limit = 0;		/* evict above this; 0 for never */
-    int default_cache_mb = 0;		/* MOO_SQLITE_CACHE_MB */
-    int default_cache_seconds = 0;	/* MOO_SQLITE_CACHE_SECONDS */
+    int default_cache_mb = 0;		/* MOO_DB_CACHE_MB */
+    int default_cache_seconds = 0;	/* MOO_DB_CACHE_SECONDS */
     int cache_seconds = 0;		/* without a limit: unload what has
 					 * not been used for this long */
     int idle_interval = 1;		/* seconds between evict_idle()s */
@@ -515,7 +430,8 @@ private:
     int clock_hand = 0;
     long large_value = 16384;		/* values above this many bytes are
 					 * loaded and unloaded on their own;
-					 * MOO_SQLITE_LARGE_VALUE */
+					 * MOO_DB_LARGE_VALUE */
+    bool large_value_overridden = false;
     unsigned long cache_loads = 0, cache_evictions = 0;
     unsigned long cache_reloads = 0;	/* of what the limit had unloaded
 					 * less than THRASH_SECONDS before */
@@ -538,4 +454,4 @@ private:
     bool audit_failed = false;
 };
 
-#endif				/* !SqliteDatabase_h */
+#endif				/* !PagedDatabase_h */

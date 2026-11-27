@@ -221,8 +221,8 @@ set(src_CXXSRCS
     src/crypto.cc
     src/flatfile_db_dump.cc
     src/flatfile_db_json.cc
-    src/sqlite_db.cc
-    src/sqlite_db_codec.cc
+    src/paged_db.cc
+    src/sqlite_store.cc
     src/dbio.cc
     src/flatfile_db_objects.cc
     src/flatfile_db_properties.cc

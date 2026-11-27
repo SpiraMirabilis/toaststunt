@@ -1134,7 +1134,7 @@ read_waif(DbReader& in)
 }
 
 /* For a backend that stores waifs by identity rather than in the order a
- * dump reaches them (see sqlite_db.cc).
+ * dump reaches them (see paged_db.cc).
  */
 
 void

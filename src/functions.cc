@@ -554,8 +554,16 @@ _server_int_option_cache[SVO_MISC_OPTION] = value;    \
 
 # undef _SVO_DO
 
-    db->set_cache_limit(server_int_option("sqlite_cache_mb", -1),
-			server_int_option("sqlite_cache_seconds", -1));
+    /* These were named for SQLite when it was the only store. */
+    int cache_mb = server_int_option("db_cache_mb", -1);
+    int cache_seconds = server_int_option("db_cache_seconds", -1);
+
+    if (cache_mb < 0)
+	cache_mb = server_int_option("sqlite_cache_mb", -1);
+    if (cache_seconds < 0)
+	cache_seconds = server_int_option("sqlite_cache_seconds", -1);
+    db->set_cache_limit(cache_mb, cache_seconds);
+    db->set_compression(server_int_option("db_compress", -1));
 }
 
 static package

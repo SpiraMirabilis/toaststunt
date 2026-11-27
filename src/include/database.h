@@ -762,8 +762,16 @@ public:
 				 * of that it should keep in memory (0 for
 				 * everything, negative for the backend's
 				 * default).  Called whenever the server
-				 * options are loaded, with the value of
-				 * $server_options.sqlite_cache_mb.
+				 * options are loaded, with the values of
+				 * $server_options.db_cache_mb and
+				 * .db_cache_seconds.
+				 */
+
+    virtual void set_compression(int enabled) {}
+				/* For a backend that can compress large
+				 * values on disk: whether it should (negative
+				 * for the backend's default).  Called with
+				 * the value of $server_options.db_compress.
 				 */
 
     /**** runtime state ****/
@@ -784,13 +792,21 @@ extern Database *create_database(const char *backend);
 				 * backend.
 				 */
 
+extern const char *detect_db_format(const char *input_db);
+				/* Returns the format of the file INPUT_DB
+				 * (which may be null), going by how it
+				 * starts: the name of the backend whose
+				 * database it is, or "flatfile" for anything
+				 * else.
+				 */
+
 extern const char *select_backend(const char *input_db,
 				  const char *dump_format);
 				/* Returns the name of the backend that should
 				 * load INPUT_DB (which may be null) and write
 				 * it in DUMP_FORMAT (null for the default):
-				 * "sqlite" if either is an SQLite database,
-				 * otherwise "flatfile".
+				 * that of DUMP_FORMAT if it is a backend's
+				 * own, otherwise as detect_db_format().
 				 */
 
 #endif				/* !Database_h */

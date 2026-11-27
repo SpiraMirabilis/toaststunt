@@ -81,8 +81,11 @@ typedef struct Pval {
 enum {
     PV_LARGE = 1,		/* a value that is unloaded on its own */
     PV_REFERENCED = 2,		/* read since the backend last looked */
-    PV_IDLE_1 = 4,		/* the bits from here up count how often the */
-    PV_IDLE_MAX = 63		/* backend has looked since then, to this */
+    PV_EXTERNAL = 4,		/* the store keeps the value apart from the
+				 * object's others, and that copy is current
+				 * (see DbStore::packs_propvals()) */
+    PV_IDLE_1 = 8,		/* the bits from here up count how often the */
+    PV_IDLE_MAX = 31		/* backend has looked since then, to this */
 };
 
 /* In a property value slot: the value is not in memory; see need_value(). */
@@ -272,9 +275,8 @@ public:
     Var all_contents(Var, bool) override;
 
     /* Everything below is shared with subclasses that persist the same
-     * in-memory object graph differently (see sqlite_db.h).
+     * in-memory object graph differently (see paged_db.h).
      */
-protected:
     /* Change notification.  The flat file writes everything at once and
      * ignores these; an incremental backend uses them to find out what to
      * write.  They are called after the change has been made (except
@@ -289,6 +291,7 @@ protected:
 	CH_VERBS    = 010,	/* the set or order of the verbs */
 	CH_ALL      = 017
     };
+protected:
     virtual void note_changed(Object *o, unsigned parts) {}
     virtual void note_changed_slot(Object *o, int slot) {}
 				/* one property value (value, owner or perms) */
@@ -432,6 +435,7 @@ protected:
 	int index;		/* -1 if not found */
     };
 
+public:
     /* A property value read from a JSONL record, waiting for the whole
      * hierarchy to be loaded so its slot can be computed.
      */
@@ -444,6 +448,7 @@ protected:
 	int perms;
     };
 
+protected:
     enum Dump_Reason {
 	DUMP_SHUTDOWN, DUMP_CHECKPOINT, DUMP_PANIC
     };

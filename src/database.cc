@@ -19,16 +19,36 @@
  * The global database instance and the backend factory.
  *****************************************************************************/
 
+#include <stdint.h>
 #include <string.h>
 
 #include "database.h"
 #include "flatfile_db.h"
 #include "list.h"
+#if defined(SQLITE3_FOUND) || defined(MDBX_FOUND)
+#include "paged_db.h"
+#endif
 #ifdef SQLITE3_FOUND
-#include "sqlite_db.h"
+#include "sqlite_store.h"
 #endif
 
 Database *db = nullptr;
+
+#if defined(SQLITE3_FOUND) || defined(MDBX_FOUND)
+/* The storage engine of the incremental backend for FORMAT, or null if
+ * this server was built without it.
+ */
+DbStore *
+create_db_store(const char *format)
+{
+#ifdef SQLITE3_FOUND
+    if (!strcmp(format, "sqlite"))
+	return new SqliteStore();
+#endif
+
+    return nullptr;
+}
+#endif
 
 Database *
 create_database(const char *backend)
@@ -37,30 +57,41 @@ create_database(const char *backend)
 	return new FlatFileDatabase();
 #ifdef SQLITE3_FOUND
     if (!strcmp(backend, "sqlite"))
-	return new SqliteDatabase();
+	return new PagedDatabase("sqlite");
 #endif
 
     return nullptr;
 }
 
 const char *
+detect_db_format(const char *input_db)
+{
+    static const char sqlite_magic[16] = "SQLite format 3";	/* with NUL */
+    unsigned char header[32];
+    size_t n = 0;
+    FILE *f;
+
+    if (input_db && (f = fopen(input_db, "rb"))) {
+	n = fread(header, 1, sizeof(header), f);
+	fclose(f);
+    }
+    if (n >= sizeof(sqlite_magic)
+	&& !memcmp(header, sqlite_magic, sizeof(sqlite_magic)))
+	return "sqlite";
+
+    return "flatfile";
+}
+
+const char *
 select_backend(const char *input_db, const char *dump_format)
 {
-    static const char magic[16] = "SQLite format 3";	/* NUL-terminated */
-    char header[sizeof(magic)];
-    FILE *f;
-    bool is_sqlite = false;
-
     if (dump_format && !strcmp(dump_format, "sqlite"))
 	return "sqlite";
 
-    if (input_db && (f = fopen(input_db, "rb"))) {
-	is_sqlite = (fread(header, 1, sizeof(header), f) == sizeof(header)
-		     && !memcmp(header, magic, sizeof(magic)));
-	fclose(f);
-    }
-
-    return is_sqlite ? "sqlite" : "flatfile";
+    /* A database that isn't text or JSONL is read by its own backend,
+     * whatever is written.
+     */
+    return detect_db_format(input_db);
 }
 
 Var

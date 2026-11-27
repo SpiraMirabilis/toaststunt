@@ -1,6 +1,7 @@
 /*****************************************************************************
- * The SQLite database backend: connections, schema, the value codec,
- * loading, and running batches.  See sqlite_db.h.
+ * The SQLite storage engine of the incremental database backend:
+ * connections, schema, the value codec, loading, and running batches.  See
+ * paged_db.h and sqlite_store.h.
  *
  * Everything under "Writing" may run on the writer thread: it uses only
  * the batch and its connection, and does not log, allocate through
@@ -11,12 +12,14 @@
 
 #ifdef SQLITE3_FOUND
 
+#include <sys/stat.h>
 #include <time.h>
 
 #include <map>
 #include <string>
 #include <vector>
 
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
@@ -27,7 +30,7 @@
 #include "map.h"
 #include "numbers.h"
 #include "server.h"
-#include "sqlite_db.h"
+#include "sqlite_store.h"
 #include "storage.h"
 #include "str_intern.h"
 #include "utils.h"
@@ -45,13 +48,13 @@
  * full and rewritten.  Versions 3 and up have "server" = "toaststunt" in their
  * meta table.
  */
-const int SqliteDatabase::schema_version = 4;
+static const int schema_version = 4;
 
 /* The value codec.  Lists and maps were first stored as JSON ("json-1");
  * now they are stored in the binary format below ("bin-1").  The two can
  * be told apart by their first byte, so a database may contain both.
  */
-const char *const SqliteDatabase::codec_name = "bin-1";
+static const char *const codec_name = "bin-1";
 static const char *old_codec_name = "json-1";
 static const unsigned char BIN_V1 = 0x01;	/* JSON starts with [ or { */
 
@@ -67,13 +70,33 @@ now_seconds(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+/* S with its single quotes doubled, for use in an SQL string literal. */
+static std::string
+sql_quote_literal(const char *s)
+{
+    std::string out;
+
+    for (const char *p = s; *p; p++) {
+	out += *p;
+	if (*p == '\'')
+	    out += '\'';
+    }
+    return out;
+}
+
 
 /*********** Connections and statements ***********/
 
+/* A database that is only read (to be copied, or converted to another
+ * format) is opened READONLY: it need not be writable, and its journal
+ * mode is left alone.
+ */
 bool
-SqlConn::open(const char *path, bool create)
+SqlConn::open(const char *path, bool create, bool readonly)
 {
-    int flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0);
+    int flags = readonly ? SQLITE_OPEN_READONLY
+			 : (SQLITE_OPEN_READWRITE
+			    | (create ? SQLITE_OPEN_CREATE : 0));
 
     error.clear();
     if (sqlite3_open_v2(path, &h, flags, nullptr) != SQLITE_OK) {
@@ -83,7 +106,8 @@ SqlConn::open(const char *path, bool create)
 	return false;
     }
     sqlite3_busy_timeout(h, 5000);
-    if (!exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")) {
+    if (!readonly
+	&& !exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")) {
 	close();
 	return false;
     }
@@ -126,7 +150,7 @@ SqlConn::exec(const char *sql)
     return true;
 }
 
-Stmt::Stmt(SqlConn& conn, const char *sql)
+SqlStmt::SqlStmt(SqlConn& conn, const char *sql)
     : c(conn), st(nullptr), owned(false)
 {
     auto it = c.stmts.find(sql);
@@ -148,7 +172,7 @@ Stmt::Stmt(SqlConn& conn, const char *sql)
 	c.busy.insert(st);
 }
 
-Stmt::~Stmt()
+SqlStmt::~SqlStmt()
 {
     if (!st)
 	return;
@@ -162,7 +186,7 @@ Stmt::~Stmt()
 }
 
 bool
-Stmt::done(void)
+SqlStmt::done(void)
 {
     int rc = step();
 
@@ -176,10 +200,115 @@ Stmt::done(void)
 }
 
 
-/*********** Schema ***********/
+/*********** Files and schema ***********/
+
+SqliteStore::~SqliteStore()
+{
+    wconn.close();
+    conn.close();
+}
+
+const char *const *
+SqliteStore::sidecar_suffixes() const
+{
+    static const char *const suffixes[] = {
+	"-wal", "-shm", "-journal", nullptr
+    };
+
+    return suffixes;
+}
 
 bool
-SqliteDatabase::create_schema(SqlConn& c)
+SqliteStore::open_reader(const char *path, bool create, bool readonly,
+			 std::string& err)
+{
+    has_written_col = -1;
+    if (!conn.open(path, create, readonly)) {
+	err = conn.error;
+	return false;
+    }
+    return true;
+}
+
+void
+SqliteStore::close_reader()
+{
+    conn.close();
+    has_written_col = -1;
+}
+
+bool
+SqliteStore::open_writer(const char *path, std::string& err)
+{
+    if (!wconn.open(path, false)) {
+	err = wconn.error;
+	return false;
+    }
+    return true;
+}
+
+void
+SqliteStore::close_writer()
+{
+    wconn.close();
+}
+
+void
+SqliteStore::remove_files(const std::string& path)
+{
+    remove(path.c_str());
+    for (const char *const *s = sidecar_suffixes(); *s; s++)
+	remove((path + *s).c_str());
+}
+
+/* Copies the SQLite database FROM to the new file TO. */
+bool
+SqliteStore::copy_db(const char *from, const std::string& to)
+{
+    SqlConn c;
+    std::string sql = "VACUUM INTO '" + sql_quote_literal(to.c_str()) + "'";
+
+    remove_files(to);
+    if (!c.open(from, false, true) || !c.exec(sql.c_str())) {
+	errlog("SQLITE: Copying %s: %s\n", from, c.error.c_str());
+	c.close();
+	remove_files(to);
+	return false;
+    }
+    return true;
+}
+
+/* The database and its write-ahead log, which holds what has been
+ * committed since the last checkpoint.
+ */
+Num
+SqliteStore::disk_size(const char *path)
+{
+    struct stat st, wal;
+
+    if (stat(path, &st) < 0)
+	return -1;
+
+    Num total = st.st_size;
+
+    if (stat((std::string(path) + "-wal").c_str(), &wal) == 0)
+	total += wal.st_size;
+    return total;
+}
+
+bool
+SqliteStore::create_schema(std::string& err)
+{
+    if (!create_schema_on(conn)) {
+	err = conn.error;
+	return false;
+    }
+    has_written_col = -1;	/* the new database has the column */
+    return true;
+}
+
+bool
+SqliteStore::create_schema_on(SqlConn& c)
 {
     return c.exec(
 	"CREATE TABLE meta ("
@@ -244,9 +373,9 @@ SqliteDatabase::create_schema(SqlConn& c)
 }
 
 sqlite3_int64
-SqliteDatabase::meta_int(const char *key, sqlite3_int64 dflt)
+SqliteStore::meta_int(const char *key, sqlite3_int64 dflt)
 {
-    Stmt s(conn, "SELECT value FROM meta WHERE key = ?");
+    SqlStmt s(conn, "SELECT value FROM meta WHERE key = ?");
 
     s.bind_text(1, key);
     if (s.step() == SQLITE_ROW)
@@ -258,9 +387,9 @@ SqliteDatabase::meta_int(const char *key, sqlite3_int64 dflt)
  * it is in an older format, which has to be rewritten.
  */
 bool
-SqliteDatabase::check_schema(bool *old_format)
+SqliteStore::check_schema(PagedDatabase& db, bool *old_format)
 {
-    Stmt s(conn, "SELECT value FROM meta WHERE key = 'codec'");
+    SqlStmt s(conn, "SELECT value FROM meta WHERE key = 'codec'");
     std::string codec;
     sqlite3_int64 version = meta_int("schema_version", -1);
 
@@ -272,7 +401,7 @@ SqliteDatabase::check_schema(bool *old_format)
 	return false;
     }
     *old_format = version != schema_version;
-    positional_waifs = *old_format;	/* see read_waif() */
+    db.set_positional_waifs(*old_format);	/* see read_waif() */
     if (s.step() == SQLITE_ROW)
 	codec = s.col_blob(0);
     if (codec != codec_name
@@ -282,8 +411,8 @@ SqliteDatabase::check_schema(bool *old_format)
 	return false;
     }
     if (stunt_fork
-	? !accept_stunt_fork_db_version(meta_int("db_version", -1))
-	: !accept_stored_db_version(meta_int("db_version", -1))) {
+	? !PagedDatabase::load_accept_stunt_fork_db_version(meta_int("db_version", -1))
+	: !PagedDatabase::load_accept_db_version(meta_int("db_version", -1))) {
 	errlog("SQLITE: Unsupported db_version %lld (expected %d)\n",
 	       (long long) meta_int("db_version", -1), current_db_version);
 	return false;
@@ -307,14 +436,14 @@ SqliteDatabase::check_schema(bool *old_format)
  * up to the current one, in place: DBV_Source added `verbs.written'.
  */
 bool
-SqliteDatabase::upgrade_db_version(void)
+SqliteStore::upgrade_db_version()
 {
     if (meta_int("db_version", -1) >= current_db_version)
 	return true;
 
     bool has_written = false;
     {
-	Stmt s(conn, "SELECT 1 FROM pragma_table_info('verbs')"
+	SqlStmt s(conn, "SELECT 1 FROM pragma_table_info('verbs')"
 		     " WHERE name = 'written'");
 
 	has_written = s.step() == SQLITE_ROW;
@@ -325,7 +454,7 @@ SqliteDatabase::upgrade_db_version(void)
 	ok = conn.exec("ALTER TABLE verbs"
 		       " ADD COLUMN written INTEGER NOT NULL DEFAULT 0");
     if (ok) {
-	Stmt s(conn, "UPDATE meta SET value = ? WHERE key = 'db_version'");
+	SqlStmt s(conn, "UPDATE meta SET value = ? WHERE key = 'db_version'");
 
 	s.bind_int(1, current_db_version);
 	ok = s.done();
@@ -345,7 +474,7 @@ SqliteDatabase::upgrade_db_version(void)
  * decoded.
  */
 Var
-SqliteDatabase::column_value(Stmt& s, int type_col)
+SqliteStore::column_value(PagedDatabase& db, SqlStmt& s, int type_col)
 {
     Var v;
     int type = (int) s.col_int(type_col);
@@ -397,11 +526,11 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
 	v = Var::new_float(s.col_double(type_col + 1));
 	break;
     case _TYPE_ANON:
-	v = anon_from_ref_id((Objid) s.col_int(type_col + 1));
+	v = db.resolve_anon_id(s.col_int(type_col + 1));
 	break;
     case _TYPE_WAIF:
 	if (s.col_type(type_col + 1) == SQLITE_INTEGER) {
-	    v = waif_from_ref_id(s.col_int(type_col + 1));
+	    v = db.resolve_waif_id(s.col_int(type_col + 1));
 	    break;
 	}
 	/* An older database's waif, in JSON. */
@@ -411,8 +540,8 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
 	{
 	    std::string blob = s.col_blob(type_col + 1);
 	    bool ok = (!blob.empty() && (unsigned char) blob[0] == BIN_V1)
-		      ? bin_decode_value(blob, &v)
-		      : json_decode_value(blob, &v);
+		      ? bin_decode_value(db, blob, &v)
+		      : db.load_json_decode(blob, &v);
 
 	    if (!ok)
 		v.type = TYPE_NONE;
@@ -478,7 +607,8 @@ get_svarint(const unsigned char *&p, const unsigned char *end, int64_t *out)
  * Returns false (with nothing stored) if the data is malformed.
  */
 bool
-SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
+SqliteStore::bin_get(PagedDatabase& db, const unsigned char *&p,
+		     const unsigned char *end,
 			Var *out, int depth)
 {
     Var v;
@@ -559,12 +689,12 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
     case _TYPE_ANON:
 	if (!get_svarint(p, end, &n))
 	    return false;
-	v = anon_from_ref_id((Objid) n);
+	v = db.resolve_anon_id(n);
 	break;
     case _TYPE_WAIF:
 	if (!get_svarint(p, end, &n))
 	    return false;
-	v = waif_from_ref_id(n);
+	v = db.resolve_waif_id(n);
 	break;
     case _TYPE_LIST:
 	{
@@ -575,7 +705,7 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 
 	    v = new_list(count);
 	    for (int i = 1; i <= count; i++) {
-		if (!bin_get(p, end, &v.v.list[i], depth + 1)) {
+		if (!bin_get(db, p, end, &v.v.list[i], depth + 1)) {
 		    for (int k = i; k <= count; k++)
 			v.v.list[k] = Var::new_int(0);
 		    free_var(v);
@@ -592,9 +722,9 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 	    for (uint64_t i = 0; i < u; i++) {
 		Var key, value;
 
-		if (!bin_get(p, end, &key, depth + 1))
+		if (!bin_get(db, p, end, &key, depth + 1))
 		    goto bad_map;
-		if (!bin_get(p, end, &value, depth + 1)) {
+		if (!bin_get(db, p, end, &value, depth + 1)) {
 		    free_var(key);
 		    goto bad_map;
 		}
@@ -617,7 +747,8 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
  * Returns false (after logging) if it is malformed.
  */
 bool
-SqliteDatabase::bin_decode_value(const std::string& blob, Var *out)
+SqliteStore::bin_decode_value(PagedDatabase& db, const std::string& blob,
+			      Var *out)
 {
     const unsigned char *p = (const unsigned char *) blob.data();
     const unsigned char *end = p + blob.size();
@@ -625,7 +756,7 @@ SqliteDatabase::bin_decode_value(const std::string& blob, Var *out)
 
     if (p < end && *p == BIN_V1) {
 	p++;
-	if (bin_get(p, end, &v, 0)) {
+	if (bin_get(db, p, end, &v, 0)) {
 	    if (p == end) {
 		*out = v;
 		return true;
@@ -638,28 +769,14 @@ SqliteDatabase::bin_decode_value(const std::string& blob, Var *out)
     return false;
 }
 
-/*********** Objects ***********/
-
-/* The row id of object O: its object number, or minus its anonymous
- * object number.
- */
-sqlite3_int64
-SqliteDatabase::rowid_of(Object *o)
-{
-    if (o->id > NOTHING)
-	return o->id;
-
-    auto it = anon_numbers.find(o);
-    return it == anon_numbers.end() ? 0 : -it->second;
-}
-
 /* Fills in object O, which must be newly allocated, from the rows for
  * ROWID.  Property values are returned in PENDING, to be placed once the
  * whole hierarchy has been loaded.
  */
 bool
-SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
-			    std::vector<PendingPropval>& pending)
+SqliteStore::read_object(PagedDatabase& db, Object *o, sqlite3_int64 rowid,
+			 bool lazy,
+			 std::vector<FlatFileDatabase::PendingPropval>& pending)
 {
     o->name = Str::null();
     o->verbdefs = 0;
@@ -670,7 +787,7 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
     o->nval = 0;
 
     {
-	Stmt s(conn, stunt_fork
+	SqlStmt s(conn, stunt_fork
 		     ? "SELECT name, flags, owner, location, contents, parents,"
 		       " children, NULL FROM objects WHERE id = ?"
 		     : "SELECT name, flags, owner, location, contents, parents,"
@@ -685,16 +802,16 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	o->flags = (int) s.col_int(1);
 	o->owner = (Objid) s.col_int(2);
 	o->location = Var::new_obj((Objid) s.col_int(3));
-	if (!json_decode_value(s.col_blob(4), &o->contents)
-	    || !json_decode_value(s.col_blob(5), &o->parents)
-	    || !json_decode_value(s.col_blob(6), &o->children)) {
+	if (!db.load_json_decode(s.col_blob(4), &o->contents)
+	    || !db.load_json_decode(s.col_blob(5), &o->parents)
+	    || !db.load_json_decode(s.col_blob(6), &o->children)) {
 	    errlog("SQLITE: Bad hierarchy values for object %lld\n",
 		   (long long) rowid);
 	    return false;
 	}
 	if (s.col_type(7) == SQLITE_NULL)
 	    o->last_move = clear_last_move ? var_ref(zero) : new_map();
-	else if (!json_decode_value(s.col_blob(7), &o->last_move)) {
+	else if (!db.load_json_decode(s.col_blob(7), &o->last_move)) {
 	    errlog("SQLITE: Bad last_move value for object %lld\n",
 		   (long long) rowid);
 	    return false;
@@ -702,22 +819,12 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	    free_var(o->last_move);
 	    o->last_move = var_ref(zero);
 	}
-	if (rowid < 0) {
-	    /* Update the anonymous object map, as ng_read_object() does. */
-	    Var parent;
-	    int i, c;
-
-	    if (o->parents.type == TYPE_OBJ && valid(o->parents.v.obj))
-		priv_add_anon(o->parents.v.obj, o);
-	    else if (o->parents.type == TYPE_LIST)
-		FOR_EACH(parent, o->parents, i, c)
-		    if (parent.type == TYPE_OBJ && valid(parent.v.obj))
-			priv_add_anon(parent.v.obj, o);
-	}
+	if (rowid < 0)
+	    db.load_link_anon_parents(o);
     }
 
     {
-	Stmt s(conn, "SELECT names, owner, flags, dobj, prep, iobj,"
+	SqlStmt s(conn, "SELECT names, owner, flags, dobj, prep, iobj,"
 		     " code IS NOT NULL FROM verbs WHERE object = ? ORDER BY idx");
 	std::vector<Verbdef> verbs;
 	int rc;
@@ -733,7 +840,8 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	    v.owner = (Objid) s.col_int(1);
 	    v.perms = (short) perms;
 	    v.prep = (short) s.col_int(4);
-	    v.program = s.col_int(6) ? unloaded_program : 0;
+	    v.program = s.col_int(6)
+			? PagedDatabase::unloaded_program_sentinel() : 0;
 	    verbs.push_back(v);
 	}
 	if (rc != SQLITE_DONE) {
@@ -754,12 +862,17 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
     /* Programs are loaded on demand, except those of anonymous objects. */
     if (!lazy || rowid < 0)
 	for (int i = 0; i < o->nverbdefs; i++)
-	    if (o->verbdefs[i].program == unloaded_program
-		&& !load_program(o, i, rowid))
-		return false;
+	    if (o->verbdefs[i].program
+		== PagedDatabase::unloaded_program_sentinel()) {
+		Program *program = nullptr;
+
+		if (!load_verb_program(db, o, rowid, i, &program))
+		    return false;
+		db.load_set_program(o, i, program);
+	    }
 
     {
-	Stmt s(conn, "SELECT name FROM propdefs WHERE object = ? ORDER BY idx");
+	SqlStmt s(conn, "SELECT name FROM propdefs WHERE object = ? ORDER BY idx");
 	std::vector<std::string> names;
 	int rc;
 
@@ -778,7 +891,7 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	for (int i = 0; i < n; i++) {
 	    Str name = str_intern(names[i]);
 
-	    o->propdefs.l[i] = priv_new_propdef(name);
+	    o->propdefs.l[i] = db.load_new_propdef(name);
 	    free_str(name);
 #define CHECK_PROP_NAME(PROPERTY, property) !str_casecmp(o->propdefs.l[i].name, #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
@@ -795,7 +908,7 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	o->unloaded = true;
 	return true;
     }
-    return read_propvals(o, rowid, pending);
+    return read_propvals(db, o, rowid, pending);
 }
 
 /* Appends the stored property values of object O, stored as ROWID, to
@@ -804,9 +917,9 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
  * given as values of type TYPE_UNLOADED.
  */
 bool
-SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
-			      std::vector<PendingPropval>& pending,
-			      bool skip_large)
+SqliteStore::read_propvals(PagedDatabase& db, Object *o, sqlite3_int64 rowid,
+			   std::vector<FlatFileDatabase::PendingPropval>& pending,
+			   bool skip_large)
 {
     {
 	/* length() of a blob doesn't read it.  (Strings are stored as
@@ -815,14 +928,14 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 	 */
 #define LARGE "(NOT has_anon AND NOT has_waif AND type IN (2, 4, 10, 15)" \
 	      " AND length(value) > ?2)"
-	Stmt s(conn, skip_large
+	SqlStmt s(conn, skip_large
 		     ? "SELECT definer, name, owner, perms, type,"
 		       " CASE WHEN " LARGE " THEN NULL ELSE value END, " LARGE
 		       " FROM propvals WHERE object = ?1 ORDER BY rowid"
 		     : "SELECT definer, name, owner, perms, type, value"
 		       " FROM propvals WHERE object = ? ORDER BY rowid");
 #undef LARGE
-	PendingPropval p;
+	FlatFileDatabase::PendingPropval p;
 	int rc;
 
 	static_assert(_TYPE_BYTES == 15, "type codes in the query above");
@@ -831,16 +944,14 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 	p.object = o;
 	s.bind_int(1, rowid);
 	if (skip_large)
-	    s.bind_int(2, large_value);
+	    s.bind_int(2, db.large_value_threshold());
 	while ((rc = s.step()) == SQLITE_ROW) {
 	    sqlite3_int64 definer = s.col_int(0);
 
 	    if (definer >= 0)
 		p.definer = (Objid) definer;
-	    else {		/* only while loading */
-		auto it = anon_slot.find(-definer);
-		p.definer = it == anon_slot.end() ? NOTHING : it->second;
-	    }
+	    else		/* only while loading */
+		p.definer = db.lookup_anon_slot(-definer);
 	    p.name = s.col_blob(1);
 	    p.owner = (int) s.col_int(2);
 	    p.perms = (int) s.col_int(3);
@@ -850,7 +961,7 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 		pending.push_back(p);
 		continue;
 	    }
-	    p.value = column_value(s, 4);
+	    p.value = column_value(db, s, 4);
 	    if (p.value.type == TYPE_NONE && s.col_int(4) != TYPE_NONE) {
 		errlog("SQLITE: Bad value for property \"%s\" of object %lld\n",
 		       p.name.c_str(), (long long) rowid);
@@ -871,20 +982,20 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 
 /* Reads the stored source of verb INDEX of the object stored as ROWID. */
 bool
-SqliteDatabase::read_code(sqlite3_int64 rowid, int index, std::string *source,
-			  bool *written)
+SqliteStore::read_verb_source(int64_t rowid, int index, std::string *source,
+			      bool *written)
 {
     /* A database from before DBV_Source that is only being read (for
      * text or JSONL output) has no `written' column.
      */
     if (has_written_col < 0) {
-	Stmt c(conn, "SELECT 1 FROM pragma_table_info('verbs')"
+	SqlStmt c(conn, "SELECT 1 FROM pragma_table_info('verbs')"
 		     " WHERE name = 'written'");
 
 	has_written_col = c.step() == SQLITE_ROW;
     }
 
-    Stmt s(conn, has_written_col
+    SqlStmt s(conn, has_written_col
 	   ? "SELECT code, written FROM verbs WHERE object = ? AND idx = ?"
 	   : "SELECT code, 0 FROM verbs WHERE object = ? AND idx = ?");
 
@@ -901,114 +1012,80 @@ SqliteDatabase::read_code(sqlite3_int64 rowid, int index, std::string *source,
     return true;
 }
 
-/* Loads the unloaded program of verb INDEX of O, which is stored as ROWID.
- * On failure (after logging) the program stays unloaded.
+/* Reads and compiles the program of verb INDEX of O, which is stored as
+ * ROWID.  Returns false (after logging) if that fails.
  */
 bool
-SqliteDatabase::load_program(Object *o, int index, sqlite3_int64 rowid)
+SqliteStore::load_verb_program(PagedDatabase& db, Object *o, int64_t rowid,
+			       int index, Program **out)
 {
     std::string source;
     bool written;
 
-    if (!read_code(rowid, index, &source, &written))
+    if (!read_verb_source(rowid, index, &source, &written))
 	return false;
 
-    Program *program = program_from_source(source, written, (Objid) rowid,
-					   index);
+    Program *program = db.load_compile_source(source, written, (Objid) rowid,
+					      index);
 
     if (!program) {
 	errlog("SQLITE: Unparsable program for verb %d of object %lld\n",
 	       index, (long long) rowid);
 	return false;
     }
-    o->verbdefs[index].program = program;
-    if (o->id > NOTHING) {
-	size_t n = program_bytes(program);
-
-	o->program_bytes += n;
-	cache_bytes += n;
-	cache_loads++;
-	note_load(o, n);
-    }
+    *out = program;
     return true;
 }
 
-/* Adds a reference to each anonymous object and waif V refers to to OUT,
- * once.  *UNSTORABLE is set if V refers to an anonymous object without a
- * number, which is stored as an invalid object without identity, or to a
- * waif without one.
- */
-void
-SqliteDatabase::collect_refs(Var v, std::vector<Var>& out, bool *unstorable)
+/* Reads the property values of O, stored as ROWID, and places them. */
+bool
+SqliteStore::fault_propvals(PagedDatabase& db, Object *o, int64_t rowid,
+			    bool skip_large)
 {
-    switch ((int) v.type) {
-    case TYPE_ANON:
-	if (!v.v.anon)
-	    break;
-	if (!loading && !anon_numbers.count(v.v.anon)) {
-	    *unstorable = true;
-	    break;
-	}
-	for (Var& have : out)
-	    if (have.type == TYPE_ANON && have.v.anon == v.v.anon)
-		return;
-	out.push_back(var_ref(v));
-	break;
-    case TYPE_WAIF:
-	if (!loading && !waif_numbers.count(v.v.waif)) {
-	    *unstorable = true;
-	    break;
-	}
-	for (Var& have : out)
-	    if (have.type == TYPE_WAIF && have.v.waif == v.v.waif)
-		return;
-	out.push_back(var_ref(v));
-	break;
-    case TYPE_LIST:
-	for (int i = 1; i <= v.v.list[0].v.num; i++)
-	    if (v.v.list[i].is_collection() || v.v.list[i].type == TYPE_WAIF)
-		collect_refs(v.v.list[i], out, unstorable);
-	break;
-    case TYPE_MAP:
-	{
-	    struct ctx { SqliteDatabase *db; std::vector<Var> *out; bool *bad; }
-		d = { this, &out, unstorable };
+    std::vector<FlatFileDatabase::PendingPropval> pending;
+    bool ok = read_propvals(db, o, rowid, pending, skip_large)
+	      && db.load_place_propvals(o, pending, 0, pending.size());
 
-	    mapforeach(v, [](Var key, Var value, void *data, int) -> int {
-		    ctx *d = (ctx *) data;
-
-		    if (key.is_collection() || key.type == TYPE_WAIF)
-			d->db->collect_refs(key, *d->out, d->bad);
-		    if (value.is_collection() || value.type == TYPE_WAIF)
-			d->db->collect_refs(value, *d->out, d->bad);
-		    return 0;
-		}, &d);
-	}
-	break;
-    }
+    for (size_t i = 0; i < pending.size(); i++)
+	free_var(pending[i].value);	/* only those not placed */
+    return ok;
 }
 
-void
-SqliteDatabase::release_pins(Object *o)
+/* Reads the value of slot SLOT of O, which is stored as ROWID, into *OUT. */
+bool
+SqliteStore::fault_single_value(PagedDatabase& db, Object *o, int64_t rowid,
+				int slot, Var *out, bool *external)
 {
-    auto it = ref_pins.find(o);
+    std::vector<std::pair<Object *, int> > layout;
 
-    if (it == ref_pins.end())
-	return;
+    *external = false;
+    db.get_property_layout(o, layout);
+    if ((size_t) slot >= layout.size() || layout.size() != o->nval)
+	return false;
 
-    std::vector<Var> pins;
+    SqlStmt s(conn, "SELECT type, value FROM propvals"
+		    " WHERE object = ? AND definer = ? AND name = ?");
+    Object *definer = layout[slot].first;
+    Str name = definer->propdefs.l[layout[slot].second].name;
 
-    pins.swap(it->second);
-    ref_pins.erase(it);
-    for (Var& v : pins)
-	free_var(v);
+    s.bind_int(1, rowid);
+    s.bind_int(2, definer == o ? rowid : db.rowid_of(definer));
+    s.bind_blob(3, name.data(), name.bytes());
+    if (s.step() != SQLITE_ROW) {
+	errlog("SQLITE: Cannot read property \"%s\" of object %lld%s%s\n",
+	       name.c_trunc(), (long long) rowid, conn.h ? ": " : "",
+	       conn.h ? sqlite3_errmsg(conn.h) : "");
+	return false;
+    }
+    *out = column_value(db, s, 0);
+    return out->type != TYPE_NONE;
 }
 
 /* While loading: pins the anonymous objects and waifs that the stored
  * values of permanent objects, all still unloaded, refer to.
  */
 bool
-SqliteDatabase::read_pins(void)
+SqliteStore::read_pins(PagedDatabase& db)
 {
     /* One query per partial index. */
     static const char *queries[] = {
@@ -1019,20 +1096,21 @@ SqliteDatabase::read_pins(void)
     };
 
     for (const char *q : queries) {
-	Stmt s(conn, q);
+	SqlStmt s(conn, q);
 	int rc;
 
 	while ((rc = s.step()) == SQLITE_ROW) {
 	    Objid oid = (Objid) s.col_int(0);
-	    Var v = column_value(s, 1);
-	    bool unused = false;
+	    Var v = column_value(db, s, 1);
+	    Object *o = oid < db.load_num_objects()
+			? db.load_object_by_slot(oid) : nullptr;
 
-	    if (v.type == TYPE_NONE || oid >= num_objects || !objects[oid]) {
+	    if (v.type == TYPE_NONE || !o) {
 		errlog("SQLITE: Bad stored value of object #%" PRIdN "\n", oid);
 		free_var(v);
 		return false;
 	    }
-	    collect_refs(v, ref_pins[objects[oid]], &unused);
+	    db.pin_refs_for_object(o, v);
 	    free_var(v);
 	}
 	if (rc != SQLITE_DONE) {
@@ -1042,491 +1120,6 @@ SqliteDatabase::read_pins(void)
 	}
     }
     return true;
-}
-
-/* Loads the property values of O, which are unloaded. */
-void
-SqliteDatabase::load_values(Object *o, bool skip_large)
-{
-    static bool failing = false;
-    std::vector<PendingPropval> pending;
-    bool was_io = sqlite_io;
-    bool ok;
-
-    sqlite_io = true;
-    ok = read_propvals(o, rowid_of(o), pending, skip_large)
-	 && json_place_propvals(o, pending, 0, pending.size());
-    sqlite_io = was_io;
-    for (size_t i = 0; i < pending.size(); i++)
-	free_var(pending[i].value);	/* only those not placed */
-
-    o->unloaded = false;
-    if (ok && !owner_fixups_uncommitted.empty())
-	for (unsigned i = 0; i < o->nval; i++)
-	    if (owner_fixups_uncommitted.count(o->propval[i].owner))
-		o->propval[i].owner = NOTHING;	/* as on disk, soon */
-    o->unloaded_values = 0;
-    if (!ok) {
-	o->nval = 0;
-	o->propval = 0;
-	if (!failing) {
-	    failing = true;
-	    panic_moo("SQLITE: Cannot load the property values of an object");
-	}
-	return;
-    }
-    for (unsigned i = 0; i < o->nval; i++)
-	if (o->propval[i].var.type == TYPE_UNLOADED)
-	    o->unloaded_values++;
-
-    /* The values now hold the references. */
-    size_t before = o->value_bytes;
-
-    release_pins(o);
-    charge_values(o);
-    cache_loads++;
-    if (o->id > NOTHING)
-	note_load(o, o->value_bytes > before ? o->value_bytes - before : 0);
-}
-
-void
-SqliteDatabase::fault_slots(Object *o)
-{
-    load_values(o, true);
-}
-
-void
-SqliteDatabase::fault_propvals(Object *o)
-{
-    if (o->unloaded)
-	load_values(o, false);
-    else
-	for (unsigned i = 0; i < o->nval && o->unloaded_values; i++)
-	    if (o->propval[i].var.type == TYPE_UNLOADED)
-		fault_value(o, i);
-}
-
-/* Loads the value in slot SLOT of O, which was left out or unloaded as a
- * large one.
- */
-void
-SqliteDatabase::fault_value(Object *o, int slot)
-{
-    static bool failing = false;
-    std::vector<std::pair<Object *, int> > layout;
-    sqlite3_int64 rowid = rowid_of(o);
-    Pval *p = &o->propval[slot];
-    bool was_io = sqlite_io;
-    Var v;
-
-    v.type = TYPE_NONE;
-    priv_property_layout(o, layout);
-    sqlite_io = true;
-    if ((size_t) slot < layout.size() && layout.size() == o->nval) {
-	Stmt s(conn, "SELECT type, value FROM propvals"
-		     " WHERE object = ? AND definer = ? AND name = ?");
-	Object *definer = layout[slot].first;
-	Str name = definer->propdefs.l[layout[slot].second].name;
-
-	s.bind_int(1, rowid);
-	s.bind_int(2, definer == o ? rowid : rowid_of(definer));
-	s.bind_blob(3, name.data(), name.bytes());
-	if (s.step() == SQLITE_ROW)
-	    v = column_value(s, 0);
-	else
-	    errlog("SQLITE: Cannot read property \"%s\" of object %lld%s%s\n",
-		   name.c_trunc(), (long long) rowid, conn.h ? ": " : "",
-		   conn.h ? sqlite3_errmsg(conn.h) : "");
-    }
-    sqlite_io = was_io;
-
-    o->unloaded_values--;
-    if (v.type == TYPE_NONE) {
-	p->var = clear;
-	if (!failing) {
-	    failing = true;
-	    panic_moo("SQLITE: Cannot load a property value of an object");
-	}
-	return;
-    }
-
-    size_t n = value_bytes(v) - sizeof(Var);
-
-    p->var = v;
-    p->cache |= PV_LARGE | PV_REFERENCED;
-    o->has_large = true;
-    o->value_bytes += n;
-    cache_bytes += n;
-    cache_loads++;
-    note_load(o, n);
-}
-
-/* Brings what permanent object O is charged for its loaded values (or
- * programs) up to date, and marks the large ones among them.
- */
-void
-SqliteDatabase::charge_values(Object *o)
-{
-    size_t n = 0;
-
-    if (o->id == NOTHING)
-	return;
-    o->has_large = false;
-    if (!o->unloaded) {
-	n = o->nval * sizeof(Pval);
-	for (unsigned i = 0; i < o->nval; i++) {
-	    Pval *p = &o->propval[i];
-	    size_t bytes = value_bytes(p->var);
-
-	    n += bytes;
-	    if ((is_strlike(p->var) || p->var.is_collection())
-		&& p->var.type != TYPE_ANON
-		&& bytes > (size_t) large_value) {
-		p->cache |= PV_LARGE;
-		o->has_large = true;
-	    } else
-		p->cache &= ~PV_LARGE;
-	}
-    }
-    cache_bytes += n - o->value_bytes;
-    o->value_bytes = n;
-}
-
-void
-SqliteDatabase::charge_programs(Object *o)
-{
-    size_t n = 0;
-
-    if (o->id == NOTHING)
-	return;
-    for (int i = 0; i < o->nverbdefs; i++) {
-	Program *p = o->verbdefs[i].program;
-
-	if (p && p != unloaded_program)
-	    n += program_bytes(p);
-    }
-    cache_bytes += n - o->program_bytes;
-    o->program_bytes = n;
-}
-
-void
-SqliteDatabase::charge_everything(void)
-{
-    for (int i = 0; i < num_objects; i++)
-	if (objects[i]) {
-	    charge_values(objects[i]);
-	    charge_programs(objects[i]);
-	}
-}
-
-/* Unloads the property values of permanent object O, which must be
- * unchanged since they were loaded or last committed.  Returns false if
- * they are (or must stay) loaded.
- */
-bool
-SqliteDatabase::unload_propvals(Object *o)
-{
-    std::vector<Var> pins;
-    bool unstorable = false;
-
-    if (o->unloaded || o->id == NOTHING)
-	return false;
-
-    for (unsigned i = 0; i < o->nval; i++)
-	if (o->propval[i].var.is_collection()
-	    || o->propval[i].var.type == TYPE_WAIF)
-	    collect_refs(o->propval[i].var, pins, &unstorable);
-    if (unstorable) {
-	/* Reloading would replace the object referred to by another. */
-	for (Var& v : pins)
-	    free_var(v);
-	return false;
-    }
-
-    if (!pins.empty())
-	ref_pins[o].swap(pins);
-    for (unsigned i = 0; i < o->nval; i++)
-	free_var(o->propval[i].var);
-    if (o->propval)
-	myfree(o->propval, M_PVAL);
-    o->propval = 0;
-    o->nval = 0;
-    o->unloaded = true;
-    o->unloaded_values = 0;
-    charge_values(o);
-    return true;
-}
-
-/* Unloads the loaded value in slot SLOT of permanent object O, which must
- * be unchanged like for unload_propvals().  Returns false if it must stay
- * loaded: values that refer to anonymous objects or waifs go with their
- * object.
- */
-bool
-SqliteDatabase::evict_value(Object *o, unsigned slot)
-{
-    Pval *p = &o->propval[slot];
-    std::vector<Var> pins;
-    bool unstorable = false;
-
-    if (p->var.type == TYPE_UNLOADED)
-	return false;
-    if (p->var.is_collection() || p->var.type == TYPE_WAIF)
-	collect_refs(p->var, pins, &unstorable);
-    if (unstorable || !pins.empty()) {
-	for (Var& v : pins)
-	    free_var(v);
-	p->cache &= ~PV_LARGE;
-	return false;
-    }
-
-    size_t n = value_bytes(p->var) - sizeof(Var);
-
-    if (n > o->value_bytes)
-	n = o->value_bytes;
-    free_var(p->var);
-    p->var.type = TYPE_UNLOADED;
-    p->var.v.num = 0;
-    o->unloaded_values++;
-    o->value_bytes -= n;
-    cache_bytes -= n;
-    return true;
-}
-
-/* Unloads the large values of O that haven't been read since the last
- * call, or with ALL all of them.  Returns whether it unloaded any.
- */
-bool
-SqliteDatabase::evict_large(Object *o, bool all)
-{
-    bool any = false, left = false;
-
-    if (!o->unloaded)
-	for (unsigned i = 0; i < o->nval; i++) {
-	    Pval *p = &o->propval[i];
-
-	    if (!(p->cache & PV_LARGE) || p->var.type == TYPE_UNLOADED)
-		continue;
-	    if (!all && (p->cache & PV_REFERENCED)) {
-		p->cache &= ~PV_REFERENCED;
-		left = true;
-	    } else if (evict_value(o, i))
-		any = true;
-	}
-    o->has_large = left;
-    if (any)
-	cache_evictions++;
-    return any;
-}
-
-/* Whether what is loaded of object O is certain to be on disk. */
-bool
-SqliteDatabase::evictable(Object *o)
-{
-    return o->id > NOTHING && !dirty.count(o)
-	   && !(in_flight && in_flight->work_parts.count(o));
-}
-
-/* Returns whether it unloaded anything. */
-bool
-SqliteDatabase::evict_object(Object *o)
-{
-    bool any = !o->unloaded && unload_propvals(o);
-
-    for (int i = 0; i < o->nverbdefs; i++) {
-	Verbdef *v = &o->verbdefs[i];
-
-	if (v->program && v->program != unloaded_program) {
-	    free_program(v->program);
-	    v->program = unloaded_program;
-	    any = true;
-	}
-    }
-    charge_programs(o);
-    if (any)
-	cache_evictions++;
-    return any;
-}
-
-/* Counts a load of BYTES into permanent object O towards the thrashing
- * warning, if the memory limit unloaded something of O less than
- * THRASH_SECONDS ago.
- */
-void
-SqliteDatabase::note_load(Object *o, size_t bytes)
-{
-    if (o->evicted_at
-	&& (unsigned) time(0) - o->evicted_at < THRASH_SECONDS) {
-	cache_reloads++;
-	window_reloads++;
-	window_reload_bytes += bytes;
-    }
-}
-
-/* Every THRASH_SECONDS, warns (at most once an hour) if what was loaded
- * again in that time soon after the limit unloaded it comes to a quarter
- * of the limit or more: the limit is then below what the server keeps
- * using, and it spends its time reading and recompiling the same values
- * and programs.
- */
-void
-SqliteDatabase::check_thrashing(time_t now)
-{
-    if (now - thrash_window_start < (time_t) THRASH_SECONDS)
-	return;
-    if (cache_limit && window_reload_bytes >= cache_limit / 4
-	&& (!last_thrash_warning || now - last_thrash_warning >= 3600)) {
-	oklog("SQLITE: the memory limit of %lu MB is below what is in use: "
-	      "in the last %ld seconds, %lu loads (%lu MB) were of values and "
-	      "programs it had unloaded less than %u seconds before; consider "
-	      "raising $server_options.sqlite_cache_mb\n",
-	      (unsigned long) (cache_limit >> 20),
-	      (long) (now - thrash_window_start),
-	      window_reloads, (unsigned long) (window_reload_bytes >> 20),
-	      THRASH_SECONDS);
-	last_thrash_warning = now;
-    }
-    thrash_window_start = now;
-    window_reloads = 0;
-    window_reload_bytes = 0;
-}
-
-/* Unloads what the cache limit (or the test mode) calls for.  Called
- * between tasks.
- */
-void
-SqliteDatabase::evict(void)
-{
-    time_t now = time(0);
-    bool over = cache_limit && cache_bytes > cache_limit;
-    bool idle = cache_seconds
-		&& now - last_idle_sweep >= (time_t) idle_interval;
-
-    if (cache_limit)
-	check_thrashing(now);
-
-    if (!tracking || !conn.is_open()
-	|| (evict_mode == EVICT_BUDGET && !over && !idle))
-	return;
-
-    /* A renumbering changes how everything is stored, and a change to an
-     * object's propdefs how its descendants' values are; those are only
-     * marked as changed when the batch is built.
-     */
-    if (everything_changed || (in_flight && in_flight->full))
-	return;
-    for (auto& d : dirty)
-	if (d.second.parts & CH_PROPDEFS)
-	    return;
-
-    if (evict_mode != EVICT_BUDGET) {
-	for (int i = 0; i < num_objects; i++) {
-	    Object *o = objects[i];
-
-	    if (!o || !evictable(o))
-		continue;
-	    if (evict_mode == EVICT_RANDOM) {
-		evict_random = evict_random * 1103515245u + 12345u;
-		if (evict_random & 0x10000)
-		    continue;
-		if (evict_random & 0x20000) {
-		    evict_large(o, true);
-		    continue;
-		}
-	    }
-	    evict_object(o);
-	}
-	return;
-    }
-
-    if (idle) {
-	evict_idle();
-	return;
-    }
-
-    for (int steps = 2 * num_objects; steps > 0 && cache_bytes > cache_limit;
-	 steps--) {
-	if (++clock_hand >= num_objects)
-	    clock_hand = 0;
-
-	Object *o = objects[clock_hand];
-
-	if (!o || !(o->value_bytes || o->program_bytes) || !evictable(o))
-	    continue;
-	bool any = o->has_large && evict_large(o, false);
-
-	if (o->referenced)
-	    o->referenced = false;
-	else if (evict_object(o))
-	    any = true;
-	if (any)
-	    o->evicted_at = (unsigned) now;
-    }
-}
-
-/* Unloads what has not been used the last `idle_sweeps' times this was
- * called.  An object's count stops at 255 once there is nothing more to
- * unload.
- */
-void
-SqliteDatabase::evict_idle(void)
-{
-    last_idle_sweep = time(0);
-
-    for (int i = 0; i < num_objects; i++) {
-	Object *o = objects[i];
-
-	if (!o)
-	    continue;
-
-	if (o->has_large && !o->unloaded && evictable(o)) {
-	    bool any = false, left = false;
-
-	    for (unsigned k = 0; k < o->nval; k++) {
-		Pval *p = &o->propval[k];
-
-		if (!(p->cache & PV_LARGE) || p->var.type == TYPE_UNLOADED)
-		    continue;
-		if (p->cache & PV_REFERENCED)
-		    p->cache = PV_LARGE;
-		else if (p->cache / PV_IDLE_1 < PV_IDLE_MAX)
-		    p->cache += PV_IDLE_1;
-		if (p->cache / PV_IDLE_1 >= idle_sweeps && evict_value(o, k))
-		    any = true;
-		else if (p->cache & PV_LARGE)
-		    left = true;
-	    }
-	    o->has_large = left;
-	    if (any)
-		cache_evictions++;
-	}
-
-	if (o->referenced) {
-	    o->referenced = false;
-	    o->idle = 0;
-	} else if (o->idle < 254)
-	    o->idle++;
-	if (o->idle != 255 && o->idle >= idle_sweeps && evictable(o)) {
-	    evict_object(o);
-	    o->idle = 255;
-	}
-    }
-}
-
-void
-SqliteDatabase::fault_program(Object *o, int index)
-{
-    load_program(o, index, rowid_of(o));
-}
-
-std::string
-SqliteDatabase::stored_source(Object *o, int index, bool *written)
-{
-    std::string source;
-
-    *written = false;
-    read_code(rowid_of(o), index, &source, written);
-    return source;
 }
 
 
@@ -1539,53 +1132,59 @@ SqliteDatabase::stored_source(Object *o, int index, bool *written)
  * permanent object while loading.
  */
 bool
-SqliteDatabase::load_db(void)
+SqliteStore::load_db(PagedDatabase& db, bool lazy)
 {
-    std::vector<PendingPropval> pending;
+    std::vector<FlatFileDatabase::PendingPropval> pending;
     std::vector<std::pair<Object *, std::pair<size_t, size_t> > > loaded;
-    std::vector<sqlite3_int64> anon_rows;
+    std::vector<int64_t> anon_rows;
     Objid last;
     bool ok = true;
 
+    /* One read transaction for all of it, rather than one per query. */
+    if (!conn.exec("BEGIN")) {
+	errlog("SQLITE: %s\n", conn.error.c_str());
+	return false;
+    }
+
     last = (Objid) meta_int("last_used_objid", -1);
-    next_anon = meta_int("next_anon", 1);
-    next_waif = meta_int("next_waif", 1);
+    db.set_next_anon(meta_int("next_anon", 1));
+    db.set_next_waif(meta_int("next_waif", 1));
 
     {
-	Stmt s(conn, "SELECT value FROM meta WHERE key = 'users'");
+	SqlStmt s(conn, "SELECT value FROM meta WHERE key = 'users'");
 	Var users;
 
 	if (s.step() != SQLITE_ROW
-	    || !json_decode_value(s.col_blob(0), &users)
+	    || !db.load_json_decode(s.col_blob(0), &users)
 	    || users.type != TYPE_LIST) {
 	    errlog("SQLITE: Missing or bad user list\n");
+	    conn.exec("ROLLBACK");
 	    return false;
 	}
-	priv_set_all_users(users);
+	db.load_set_all_users(users);
     }
 
     {
-	Stmt s(conn, "SELECT -id FROM objects WHERE id < 0 ORDER BY id DESC");
+	SqlStmt s(conn, "SELECT -id FROM objects WHERE id < 0 ORDER BY id DESC");
 
 	while (s.step() == SQLITE_ROW)
 	    anon_rows.push_back(s.col_int(0));
 	for (size_t i = 0; i < anon_rows.size(); i++)
-	    anon_slot[anon_rows[i]] = last + 1 + (Objid) i;
+	    db.register_anon_slot(anon_rows[i], last + 1 + (Objid) i);
     }
 
-    sqlite_io = loading = true;
-    if (positional_waifs)
-	waif_before_loading();
-    else {
+    db.set_loading_io(true);
+    db.load_begin_waifs();
+    if (!db.load_positional_waifs()) {
 	/* Every waif first exists without its values, so that values read
 	 * from here on can refer to it (see waif_from_ref_id()).
 	 */
-	Stmt s(conn, "SELECT id, class, owner FROM waifs");
+	SqlStmt s(conn, "SELECT id, class, owner FROM waifs");
 	int rc;
 
 	while ((rc = s.step()) == SQLITE_ROW)
-	    waif_slot[s.col_int(0)] = waif_restore((Objid) s.col_int(1),
-						    (Objid) s.col_int(2));
+	    db.load_register_waif(s.col_int(0), (Objid) s.col_int(1),
+				  (Objid) s.col_int(2));
 	if (rc != SQLITE_DONE) {
 	    errlog("SQLITE: Error reading waifs: %s\n", sqlite3_errmsg(conn.h));
 	    ok = false;
@@ -1593,7 +1192,7 @@ SqliteDatabase::load_db(void)
     }
 
     {
-	Stmt s(conn, "SELECT pending_finalization, task_queue, connections"
+	SqlStmt s(conn, "SELECT pending_finalization, task_queue, connections"
 		     " FROM runtime WHERE id = 1");
 
 	if (s.step() != SQLITE_ROW) {
@@ -1601,20 +1200,17 @@ SqliteDatabase::load_db(void)
 	    ok = false;
 	} else {
 	    oklog("LOADING: Reading values pending finalization ...\n");
-	    if (!replay_runtime_text(runtime.read_pending_finalization,
-				     s.col_blob(0))) {
+	    if (!db.load_replay_runtime(0, s.col_blob(0))) {
 		errlog("SQLITE: Can't read values pending finalization\n");
 		ok = false;
 	    }
 	    oklog("LOADING: Reading forked and suspended tasks ...\n");
-	    if (ok && !replay_runtime_text(runtime.read_task_queue,
-					   s.col_blob(1))) {
+	    if (ok && !db.load_replay_runtime(1, s.col_blob(1))) {
 		errlog("SQLITE: Can't read task queue\n");
 		ok = false;
 	    }
 	    oklog("LOADING: Reading list of formerly active connections ...\n");
-	    if (ok && !replay_runtime_text(runtime.read_connections,
-					   s.col_blob(2))) {
+	    if (ok && !db.load_replay_runtime(2, s.col_blob(2))) {
 		errlog("SQLITE: Can't read active connections\n");
 		ok = false;
 	    }
@@ -1622,7 +1218,7 @@ SqliteDatabase::load_db(void)
     }
 
     if (ok) {
-	Stmt s(conn, "SELECT id FROM objects WHERE id >= 0 ORDER BY id");
+	SqlStmt s(conn, "SELECT id FROM objects WHERE id >= 0 ORDER BY id");
 	int rc;
 
 	oklog("LOADING: Reading objects ...\n");
@@ -1636,12 +1232,10 @@ SqliteDatabase::load_db(void)
 		ok = false;
 		break;
 	    }
-	    while (num_objects < oid)
-		priv_new_recycled_object();
-	    o = priv_new_object(-1);
+	    o = db.load_new_permanent_object(oid);
 
 	    size_t begin = pending.size();
-	    ok = read_object(o, oid, pending);
+	    ok = read_object(db, o, oid, lazy, pending);
 	    loaded.push_back(std::make_pair(o, std::make_pair(begin, pending.size())));
 	    if (loaded.size() % 10000 == 0)
 		oklog("LOADING: Done reading %u objects ...\n",
@@ -1651,14 +1245,13 @@ SqliteDatabase::load_db(void)
 	    errlog("SQLITE: Error reading objects: %s\n", sqlite3_errmsg(conn.h));
 	    ok = false;
 	}
-	while (ok && num_objects <= last)
-	    priv_new_recycled_object();
+	if (ok)
+	    db.load_pad_recycled(last);
     }
 
     /* The waifs' values, which may refer to anonymous objects. */
-    std::vector<std::pair<Waif *, std::vector<std::pair<std::string, Var> > > > waif_values;
-    if (ok && !positional_waifs) {
-	Stmt s(conn, "SELECT id, props FROM waifs");
+    if (ok && !db.load_positional_waifs()) {
+	SqlStmt s(conn, "SELECT id, props FROM waifs");
 	int rc;
 
 	while (ok && (rc = s.step()) == SQLITE_ROW) {
@@ -1666,7 +1259,7 @@ SqliteDatabase::load_db(void)
 	    sqlite3_int64 id = s.col_int(0);
 	    Var list;
 
-	    ok = bin_decode_value(s.col_blob(1), &list);
+	    ok = bin_decode_value(db, s.col_blob(1), &list);
 	    if (ok && (list.type != TYPE_LIST || list.v.list[0].v.num % 2)) {
 		free_var(list);
 		ok = false;
@@ -1688,8 +1281,11 @@ SqliteDatabase::load_db(void)
 		errlog("SQLITE: Bad values for waif %lld\n", (long long) id);
 		break;
 	    }
-	    waif_values.push_back(std::make_pair(waif_slot[id].v.waif,
-						 std::move(props)));
+	    if (!db.load_waif_props(id, std::move(props))) {
+		errlog("SQLITE: Bad values for waif %lld\n", (long long) id);
+		ok = false;
+		break;
+	    }
 	}
 	if (ok && rc != SQLITE_DONE) {
 	    errlog("SQLITE: Error reading waifs: %s\n", sqlite3_errmsg(conn.h));
@@ -1697,7 +1293,7 @@ SqliteDatabase::load_db(void)
 	}
     }
     if (ok && lazy)
-	ok = read_pins();
+	ok = read_pins(db);
 
     /* Anonymous objects, until no more turn out to be referenced. */
     std::vector<bool> anon_loaded(anon_rows.size(), false);
@@ -1705,15 +1301,15 @@ SqliteDatabase::load_db(void)
     for (bool progress = true; ok && progress; ) {
 	progress = false;
 	for (size_t i = 0; ok && i < anon_rows.size(); i++) {
-	    Objid slot = last + 1 + (Objid) i;
+	    Object *o = db.load_object_by_slot(last + 1 + (Objid) i);
 
-	    if (anon_loaded[i] || slot >= max_objects || !objects[slot])
+	    if (anon_loaded[i] || !o)
 		continue;
 
 	    size_t begin = pending.size();
-	    ok = read_object(objects[slot], -anon_rows[i], pending);
-	    loaded.push_back(std::make_pair(objects[slot],
-					    std::make_pair(begin, pending.size())));
+	    ok = read_object(db, o, -anon_rows[i], lazy, pending);
+	    loaded.push_back(std::make_pair(o, std::make_pair(begin,
+							      pending.size())));
 	    anon_loaded[i] = true;
 	    nanon++;
 	    progress = true;
@@ -1726,83 +1322,28 @@ SqliteDatabase::load_db(void)
 	oklog("LOADING: Ignoring %u unreferenced anonymous objects\n",
 	      (unsigned) (anon_rows.size() - nanon));
 
-    sqlite_io = loading = false;
+    conn.exec("COMMIT");
+    db.set_loading_io(false);
 
-    if (ok && !ng_validate_hierarchies()) {
+    if (ok && !db.load_validate_hierarchies()) {
 	errlog("SQLITE: Errors in object hierarchies.\n");
 	ok = false;
     }
 
     for (size_t i = 0; i < loaded.size() && ok; i++)
 	if (!loaded[i].first->unloaded)
-	    ok = json_place_propvals(loaded[i].first, pending,
-				     loaded[i].second.first,
-				     loaded[i].second.second);
+	    ok = db.load_place_propvals(loaded[i].first, pending,
+					loaded[i].second.first,
+					loaded[i].second.second);
     for (size_t i = 0; i < pending.size(); i++)
 	free_var(pending[i].value);	/* only those not placed */
 
-    /* Now that the classes are loaded, the waifs get their values. */
-    unsigned self_referential = 0;
-    for (auto& wv : waif_values)
-	if (ok)
-	    waif_restore_props(wv.first, wv.second);
-	else
-	    for (auto& p : wv.second)
-		free_var(p.second);
-    if (ok)
-	for (auto& wv : waif_values)
-	    if (waif_invalidate_if_self_referential(wv.first))
-		self_referential++;
-    if (self_referential)
-	errlog("VALIDATE: Invalidated %u self-referential waif%s.\n",
-	       self_referential, self_referential == 1 ? "" : "s");
-
-    /* A waif that only the table above refers to is garbage: nothing that
-     * was stored refers to it any more.  Freeing one may make others
-     * garbage.  (Such waifs were unreferenced before the server stopped,
-     * so they are freed without being recycled.)
-     */
-    size_t garbage = 0;
-    for (bool more = ok; more; ) {
-	more = false;
-	for (auto it = waif_slot.begin(); it != waif_slot.end(); )
-	    if (refcount(it->second.v.waif) == 1) {
-		Waif *w = it->second.v.waif;
-
-		deleted_waifs.insert(it->first);
-		it = waif_slot.erase(it);
-		delref(w);
-		free_waif(w);
-		garbage++;
-		more = true;
-	    } else
-		++it;
-    }
-    if (garbage)
-	oklog("LOADING: Dropping %u unreferenced waifs\n", (unsigned) garbage);
-    for (auto& ws : waif_slot) {
-	if (ok) {
-	    waif_numbers[ws.second.v.waif] = ws.first;
-	    waif_by_number[ws.first] = ws.second.v.waif;
-	}
-	free_var(ws.second);
-    }
-    waif_slot.clear();
-
+    db.load_finish_waifs(ok);
     if (ok) {
-	for (size_t i = 0; i < anon_rows.size(); i++)
-	    if (anon_loaded[i]) {
-		Object *o = objects[last + 1 + (Objid) i];
-
-		anon_numbers[o] = anon_rows[i];
-		anon_by_number[anon_rows[i]] = o;
-	    } else
-		deleted_rows.insert(-anon_rows[i]);	/* garbage */
-	priv_after_load();
-	if (positional_waifs)
-	    waif_after_loading();
+	db.finalize_loaded_anons(anon_rows, anon_loaded, last);
+	db.load_finish();
     }
-    anon_slot.clear();
+    db.clear_anon_slots();
 
     return ok;
 }
@@ -1831,7 +1372,7 @@ enum { REFERS_TO_ANON = 1, REFERS_TO_WAIF = 2 };
 
 struct bin_map_data {
     std::string *o;
-    const Batch *b;
+    const DbBatch *b;
     int *refs;
 };
 
@@ -1841,7 +1382,7 @@ struct bin_map_data {
  * allocates nothing through mymalloc().
  */
 static void
-bin_put(std::string& o, Var v, const Batch& b, int *refs)
+bin_put(std::string& o, Var v, const DbBatch& b, int *refs)
 {
     int type = (int) v.type;
 
@@ -1949,7 +1490,7 @@ bin_put(std::string& o, Var v, const Batch& b, int *refs)
  * Returns what the stored value refers to (REFERS_TO_*).
  */
 int
-SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
+SqliteStore::bind_value(SqlStmt& s, int type_col, Var v, DbBatch& b)
 {
     int refs = 0;
 
@@ -2026,7 +1567,7 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
  * in B.  On failure the transaction is rolled back.
  */
 bool
-SqliteDatabase::run_batch(SqlConn& c, Batch& b)
+SqliteStore::run_batch_on(SqlConn& c, DbBatch& b)
 {
     double t0 = now_seconds();
     bool ok;
@@ -2043,7 +1584,7 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 		    " DELETE FROM waifs;");
 
     if (ok && b.write_runtime) {
-	Stmt s(c, "INSERT OR REPLACE INTO runtime (id, pending_finalization,"
+	SqlStmt s(c, "INSERT OR REPLACE INTO runtime (id, pending_finalization,"
 		  " task_queue, connections) VALUES (1, ?, ?, ?)");
 
 	for (int i = 0; i < 3; i++)
@@ -2053,39 +1594,39 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 
     /* Before any row of this batch is written: its owners are current. */
     for (size_t i = 0; ok && i < b.owner_fixups.size(); i++) {
-	Stmt s(c, "UPDATE propvals SET owner = ? WHERE owner = ?");
+	SqlStmt s(c, "UPDATE propvals SET owner = ? WHERE owner = ?");
 
 	s.bind_int(1, NOTHING);
 	s.bind_int(2, b.owner_fixups[i]);
 	ok = s.done();
     }
 
-    for (const Batch::Delete& d : b.deletes) {
-	if (ok && (d.parts & CH_OBJECT)) {
-	    Stmt s(c, "DELETE FROM objects WHERE id = ?");
+    for (const DbBatch::Delete& d : b.deletes) {
+	if (ok && (d.parts & FlatFileDatabase::CH_OBJECT)) {
+	    SqlStmt s(c, "DELETE FROM objects WHERE id = ?");
 	    s.bind_int(1, d.rowid);
 	    ok = s.done();
 	}
-	if (ok && (d.parts & CH_VERBS)) {
-	    Stmt s(c, "DELETE FROM verbs WHERE object = ?");
+	if (ok && (d.parts & FlatFileDatabase::CH_VERBS)) {
+	    SqlStmt s(c, "DELETE FROM verbs WHERE object = ?");
 	    s.bind_int(1, d.rowid);
 	    ok = s.done();
 	}
-	if (ok && (d.parts & CH_PROPDEFS)) {
-	    Stmt s(c, "DELETE FROM propdefs WHERE object = ?");
+	if (ok && (d.parts & FlatFileDatabase::CH_PROPDEFS)) {
+	    SqlStmt s(c, "DELETE FROM propdefs WHERE object = ?");
 	    s.bind_int(1, d.rowid);
 	    ok = s.done();
 	}
-	if (ok && (d.parts & CH_PROPVALS)) {
-	    Stmt s(c, "DELETE FROM propvals WHERE object = ?");
+	if (ok && (d.parts & FlatFileDatabase::CH_PROPVALS)) {
+	    SqlStmt s(c, "DELETE FROM propvals WHERE object = ?");
 	    s.bind_int(1, d.rowid);
 	    ok = s.done();
 	}
     }
 
     for (size_t i = 0; ok && i < b.objs.size(); i++) {
-	const Batch::ObjRow& r = b.objs[i];
-	Stmt s(c, "INSERT OR REPLACE INTO objects (id, name, flags, owner,"
+	const DbBatch::ObjRow& r = b.objs[i];
+	SqlStmt s(c, "INSERT OR REPLACE INTO objects (id, name, flags, owner,"
 		  " location, contents, parents, children, last_move)"
 		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 	auto none = [](Var) -> Objid { return NOTHING; };
@@ -2095,16 +1636,16 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 	s.bind_int(3, r.flags);
 	s.bind_int(4, r.owner);
 	s.bind_int(5, r.location);
-	s.bind_text(6, json_encode_value(r.contents, none));
-	s.bind_text(7, json_encode_value(r.parents, none));
-	s.bind_text(8, json_encode_value(r.children, none));
-	s.bind_text(9, json_encode_value(r.last_move, none));
+	s.bind_text(6, FlatFileDatabase::json_encode_value(r.contents, none));
+	s.bind_text(7, FlatFileDatabase::json_encode_value(r.parents, none));
+	s.bind_text(8, FlatFileDatabase::json_encode_value(r.children, none));
+	s.bind_text(9, FlatFileDatabase::json_encode_value(r.last_move, none));
 	ok = s.done();
     }
 
     for (size_t i = 0; ok && i < b.verbs.size(); i++) {
-	const Batch::VerbRow& r = b.verbs[i];
-	Stmt s(c, "INSERT OR REPLACE INTO verbs (object, idx, names, owner,"
+	const DbBatch::VerbRow& r = b.verbs[i];
+	SqlStmt s(c, "INSERT OR REPLACE INTO verbs (object, idx, names, owner,"
 		  " flags, dobj, prep, iobj, code, written)"
 		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
@@ -2125,8 +1666,8 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     }
 
     for (size_t i = 0; ok && i < b.propdefs.size(); i++) {
-	const Batch::PropdefRow& r = b.propdefs[i];
-	Stmt s(c, "INSERT OR REPLACE INTO propdefs (object, idx, name)"
+	const DbBatch::PropdefRow& r = b.propdefs[i];
+	SqlStmt s(c, "INSERT OR REPLACE INTO propdefs (object, idx, name)"
 		  " VALUES (?, ?, ?)");
 
 	s.bind_int(1, r.object);
@@ -2136,8 +1677,8 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     }
 
     for (size_t i = 0; ok && i < b.propvals.size(); i++) {
-	const Batch::PropvalRow& r = b.propvals[i];
-	Stmt s(c, "INSERT OR REPLACE INTO propvals (object, definer, name,"
+	const DbBatch::PropvalRow& r = b.propvals[i];
+	SqlStmt s(c, "INSERT OR REPLACE INTO propvals (object, definer, name,"
 		  " owner, perms, type, value, has_anon, has_waif)"
 		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
@@ -2153,15 +1694,15 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     }
 
     for (size_t i = 0; ok && i < b.waif_deletes.size(); i++) {
-	Stmt s(c, "DELETE FROM waifs WHERE id = ?");
+	SqlStmt s(c, "DELETE FROM waifs WHERE id = ?");
 
 	s.bind_int(1, b.waif_deletes[i]);
 	ok = s.done();
     }
 
     for (size_t i = 0; ok && i < b.waifs.size(); i++) {
-	const Batch::WaifRow& r = b.waifs[i];
-	Stmt s(c, "INSERT OR REPLACE INTO waifs (id, class, owner, props)"
+	const DbBatch::WaifRow& r = b.waifs[i];
+	SqlStmt s(c, "INSERT OR REPLACE INTO waifs (id, class, owner, props)"
 		  " VALUES (?, ?, ?, ?)");
 	std::string enc(1, (char) BIN_V1);
 	int refs = 0;
@@ -2185,13 +1726,28 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     }
 
     if (ok && b.write_meta) {
-	Stmt s(c, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+	SqlStmt s(c, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
 
+	/* The store's own keys, and those the batch brings. */
+	s.bind_text(1, "schema_version");
+	s.bind_int(2, schema_version);
+	ok = s.done();
 	for (auto& m : b.meta_int) {
+	    if (!ok)
+		break;
 	    s.bind_text(1, m.first.c_str());
 	    s.bind_int(2, m.second);
-	    if (!(ok = s.done()))
-		break;
+	    ok = s.done();
+	}
+	if (ok) {
+	    s.bind_text(1, "codec");
+	    s.bind_text(2, codec_name);
+	    ok = s.done();
+	}
+	if (ok) {
+	    s.bind_text(1, "server");
+	    s.bind_text(2, "toaststunt");
+	    ok = s.done();
 	}
 	for (auto& m : b.meta_text) {
 	    if (!ok)
@@ -2213,6 +1769,102 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     b.error = c.error;
     b.bytes = c.bytes;
     b.write_seconds = now_seconds() - t0;
+    return ok;
+}
+
+bool
+SqliteStore::run_batch(DbBatch& b)
+{
+    return run_batch_on(wconn, b);
+}
+
+bool
+SqliteStore::run_batch_init(DbBatch& b)
+{
+    return run_batch_on(conn, b);
+}
+
+
+/*********** Auditing ***********/
+
+/* Checks that the database at LIVE_PATH matches FULL_BATCH, a full rewrite
+ * of the in-memory database, by writing that to a scratch in-memory
+ * database.  Rows of anonymous objects and waifs that are no longer
+ * referenced may remain in the live database (until they are freed), so
+ * only those are allowed to differ.  There must be no batch in flight.
+ */
+bool
+SqliteStore::audit_compare(PagedDatabase& db, const char *live_path,
+			   DbBatch& full_batch)
+{
+    SqlConn mem;
+    bool ok;
+
+    (void) db;
+    if (!mem.open(":memory:", true) || !create_schema_on(mem)) {
+	errlog("SQLITE: AUDIT: cannot create a scratch database: %s\n",
+	       mem.error.c_str());
+	return false;
+    }
+
+    ok = run_batch_on(mem, full_batch);
+    if (!ok)
+	errlog("SQLITE: AUDIT: writing the scratch database: %s\n",
+	       full_batch.error.c_str());
+
+    if (ok) {
+	std::string attach = "ATTACH DATABASE '" + sql_quote_literal(live_path)
+			     + "' AS live";
+
+	ok = mem.exec(attach.c_str());
+	if (!ok)
+	    errlog("SQLITE: AUDIT: %s\n", mem.error.c_str());
+    }
+
+    static const char *checks[] = {
+	"SELECT 'meta', key FROM (SELECT * FROM main.meta EXCEPT SELECT * FROM live.meta"
+	" UNION ALL SELECT * FROM live.meta EXCEPT SELECT * FROM main.meta)",
+	"SELECT 'runtime', id FROM (SELECT * FROM main.runtime EXCEPT SELECT * FROM live.runtime"
+	" UNION ALL SELECT * FROM live.runtime EXCEPT SELECT * FROM main.runtime)",
+	"SELECT 'objects', id FROM (SELECT * FROM main.objects EXCEPT SELECT * FROM live.objects"
+	" UNION ALL SELECT * FROM (SELECT * FROM live.objects WHERE id >= 0"
+	" EXCEPT SELECT * FROM main.objects))",
+	"SELECT 'propdefs', object FROM (SELECT * FROM main.propdefs EXCEPT SELECT * FROM live.propdefs"
+	" UNION ALL SELECT * FROM (SELECT * FROM live.propdefs WHERE object >= 0"
+	" EXCEPT SELECT * FROM main.propdefs))",
+	"SELECT 'verbs', object FROM (SELECT * FROM main.verbs EXCEPT SELECT * FROM live.verbs"
+	" UNION ALL SELECT * FROM (SELECT * FROM live.verbs WHERE object >= 0"
+	" EXCEPT SELECT * FROM main.verbs))",
+	"SELECT 'propvals', 'missing or different: ' || object || ' ' || definer || ' ' || name"
+	" FROM (SELECT * FROM main.propvals EXCEPT SELECT * FROM live.propvals)",
+	"SELECT 'propvals', 'extra or different: ' || object || ' ' || definer || ' ' || name"
+	" FROM (SELECT * FROM live.propvals WHERE object >= 0 EXCEPT SELECT * FROM main.propvals)",
+	/* A waif that is no longer stored keeps its row until it is freed. */
+	"SELECT 'waifs', 'missing or different: ' || id"
+	" FROM (SELECT * FROM main.waifs EXCEPT SELECT * FROM live.waifs)",
+	"SELECT 'waifs', 'different: ' || id FROM (SELECT * FROM live.waifs WHERE id IN"
+	" (SELECT id FROM main.waifs) EXCEPT SELECT * FROM main.waifs)",
+    };
+    for (size_t i = 0; ok && i < sizeof(checks) / sizeof(*checks); i++) {
+	sqlite3_stmt *st;
+	int n = 0;
+
+	if (sqlite3_prepare_v2(mem.h, checks[i], -1, &st, nullptr) != SQLITE_OK) {
+	    errlog("SQLITE: AUDIT: %s\n", sqlite3_errmsg(mem.h));
+	    ok = false;
+	    break;
+	}
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	    if (n++ < 5)
+		errlog("SQLITE: AUDIT: %s differs for %s\n",
+		       (const char *) sqlite3_column_text(st, 0),
+		       (const char *) sqlite3_column_text(st, 1));
+	}
+	sqlite3_finalize(st);
+	if (n)
+	    ok = false;
+    }
+
     return ok;
 }
 
