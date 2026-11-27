@@ -321,7 +321,7 @@ class TestBytes < Test::Unit::TestCase
       assert_equal [], eval(%Q|return set_verb_code(#{o}, "v", {"return {length(b\\"a\\\\x00\\\\xff\\"), typeof(b\\"\\") == BYTES};"});|)
       assert_equal [3, 1], eval(%Q|return #{o}:v();|)
       # (the harness gives back a one-element list as its element)
-      assert_equal 'return {length(b"a\\x00\\xFF"), typeof(b"") == BYTES};', eval(%Q|return verb_code(#{o}, "v");|)
+      assert_equal 'return {length(b"a\\x00\\xFF"), typeof(b"") == BYTES};', eval(%Q|return decompiled_verb_code(#{o}, "v");|)
     end
   end
 
@@ -343,7 +343,7 @@ class TestBytes < Test::Unit::TestCase
       # the spelling of the first use is the one kept
       assert_equal [], eval(%Q|return set_verb_code(#{o}, "v", {"Bytes = 1;", "return BYTES + bytes;"});|)
       assert_equal 2, eval(%Q|return #{o}:v();|)
-      assert_equal ['Bytes = 1;', 'return Bytes + Bytes;'], eval(%Q|return verb_code(#{o}, "v");|)
+      assert_equal ['Bytes = 1;', 'return Bytes + Bytes;'], eval(%Q|return decompiled_verb_code(#{o}, "v");|)
     end
   end
 
