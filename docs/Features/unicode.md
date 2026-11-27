@@ -135,6 +135,8 @@ Text databases written by this server are format version 17 (`DBV_Bool`), as bef
 
 A version 17 dump is byte for byte what stock ToastStunt writes and reads. Stock ToastStunt refuses version 18.
 
+A dump holding a verb's code as it was written is version 19 (`DBV_Source`), which includes everything in version 18; see [verb_source.md](verb_source.md).
+
 In version 18 a newline inside a string is written as the bytes C0 8A and a NUL as C0 80, so a string still takes one line. Neither sequence occurs in UTF-8. A bytes value has the type code 15 and one line of base64.
 
 Strings in older databases that contain bytes above 127 are read as UTF-8 when they are valid UTF-8, and as Latin-1 otherwise. So a one-character string holding the byte 255 becomes the character 255, and on any connection it is now sent as text, not as that byte. Telnet code that sends such strings needs a binary connection or bytes.
