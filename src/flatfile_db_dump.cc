@@ -1159,10 +1159,13 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
                              * Whether it uses the built-in BYTES only
                              * the program can tell.
                              */
-                            std::string source = stored_source(o, vi);
-                            int needs = source_needs_unicode(source);
+                            bool written;
+                            std::string source = stored_source(o, vi, &written);
+                            int needs = written ? 0 : source_needs_unicode(source);
 
-                            if (needs < 0
+                            if (written)
+                                w.write_source(source.data(), source.size());
+                            else if (needs < 0
                                     && need_program(o, vi) != unloaded_program)
                                 w.write_program(v->program);
                             else {
