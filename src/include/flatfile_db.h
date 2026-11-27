@@ -177,6 +177,7 @@ public:
     bool checkpoints_async(void) override { return true; }
 #endif
     Num disk_size(void) override;
+    bool is_own_file(const char *path) override;
     void shutdown(void) override;
     void clear_ancestor_cache(void) override;
 #ifndef NDEBUG

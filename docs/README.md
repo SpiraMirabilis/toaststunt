@@ -18,7 +18,7 @@ ToastStunt is a network accessible, multi-user, programmable, interactive system
 
 ## Features
 
-- SQLite
+- SQLite (see [sqlite.md](Features/sqlite.md))
 - MySQL / MariaDB client built-ins (optional; see [mysql.md](Features/mysql.md))
 - Unicode strings, connection and file encodings, and a bytes type (see [unicode.md](Features/unicode.md))
 - Perl Compatible Regular Expressions (PCRE)

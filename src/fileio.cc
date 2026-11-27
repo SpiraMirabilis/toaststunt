@@ -223,7 +223,7 @@ static const char *file_modestr_to_mode(const char *s, file_type *type, file_mod
  * Various error handlers
  ***************************************************************/
 
-static package
+package
 file_make_error(const char *errtype, const char *msg) {
     package p;
     Var value;
@@ -240,7 +240,7 @@ file_make_error(const char *errtype, const char *msg) {
     return p;
 }
 
-static package file_raise_errno(const char *value_str) {
+package file_raise_errno(const char *value_str) {
     char *strerr;
 
     if (errno) {

@@ -249,6 +249,13 @@ public:
 				 * representation is currently available.
 				 */
 
+    virtual bool is_own_file(const char *path) { return false; }
+				/* True if PATH (which need not exist) is one
+				 * of the files this database reads or writes,
+				 * under whatever name.  Nothing else in the
+				 * server may open or remove such a file.
+				 */
+
     virtual void shutdown(void) = 0;
 				/* Shut down the database module, flushing all
 				 * pending database changes to disk and only
