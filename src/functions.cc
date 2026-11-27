@@ -185,6 +185,28 @@ name_func_by_num(unsigned n)
         return bf_table[n].name.data();	/* built-in names have no NUL */
 }
 
+/* A hash of the names of the built-in functions in order of their numbers,
+ * which compiled code refers to them by.  The numbers depend on which
+ * functions this server was built with.
+ */
+uint64_t
+func_table_fingerprint(void)
+{
+    uint64_t h = 14695981039346656037ULL;	/* FNV-1a */
+
+    for (unsigned i = 0; i < top_bf_table; i++) {
+	const char *name = bf_table[i].name.data();
+
+	for (int k = 0; k < bf_table[i].name.bytes(); k++) {
+	    h ^= (unsigned char) name[k];
+	    h *= 1099511628211ULL;
+	}
+	h ^= 0xFF;
+	h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 unsigned
 number_func_by_name(StrView name)
 {				/* used by parser only */

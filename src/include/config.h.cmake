@@ -79,6 +79,9 @@
 #cmakedefine CURL_FOUND
 #cmakedefine PCRE2_FOUND
 #cmakedefine SQLITE3_FOUND
+#cmakedefine MDBX_FOUND
+#cmakedefine MDBX_VENDORED
+#cmakedefine LZ4_FOUND
 #cmakedefine MYSQL_FOUND
 #cmakedefine OPENSSL_FOUND
 #cmakedefine JEMALLOC_FOUND

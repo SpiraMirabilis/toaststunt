@@ -88,6 +88,7 @@ typedef void *(*bf_read_type) (DbReader&);
 
 extern const char *name_func_by_num(unsigned);
 extern unsigned number_func_by_name(StrView);
+extern uint64_t func_table_fingerprint(void);
 
 extern unsigned register_function(const char *, int, int, bf_type,...);
 extern unsigned register_function_with_read_write(const char *, int, int,

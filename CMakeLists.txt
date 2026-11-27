@@ -9,6 +9,8 @@ project(ToastStunt VERSION ${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_RELEASE} 
 option(ONLY_32_BITS "Use 32-bit integers instead of 64-bit." OFF)
 option(USE_JEMALLOC "Use jemalloc (if available) for memory allocation." OFF)
 option(WITH_MYSQL "Build the mysql_*() built-ins if a MySQL/MariaDB client library is found." ON)
+option(WITH_MDBX "Build the libmdbx database backend." ON)
+option(USE_SYSTEM_MDBX "Use a system libmdbx, if there is one the server can use, instead of the copy in src/dependencies/mdbx." ON)
 
 # Fall back to 32-bit mode if the target doesn't support 64-bit
 if( CMAKE_SIZEOF_VOID_P EQUAL 4 )
@@ -176,6 +178,22 @@ if(WITH_MYSQL)
     find_package(MySQL)
 endif()
 
+# libmdbx: a system library if it has the API we use, else our own copy.
+# LZ4 compresses the large values in a libmdbx database.
+if(WITH_MDBX)
+    if(USE_SYSTEM_MDBX)
+        find_package(MDBX)
+    endif()
+    if(NOT MDBX_FOUND AND EXISTS ${CMAKE_SOURCE_DIR}/src/dependencies/mdbx/mdbx.c)
+        message(STATUS "Using the libmdbx in src/dependencies/mdbx")
+        set(MDBX_FOUND 1)
+        set(MDBX_VENDORED 1)
+    endif()
+    if(MDBX_FOUND)
+        find_package(LZ4)
+    endif()
+endif()
+
 if(USE_JEMALLOC)
     find_library(JEMALLOC_LIBRARY NAMES jemalloc)
     if(NOT JEMALLOC_LIBRARY)
@@ -223,6 +241,7 @@ set(src_CXXSRCS
     src/flatfile_db_json.cc
     src/paged_db.cc
     src/sqlite_store.cc
+    src/bin_codec.cc
     src/dbio.cc
     src/flatfile_db_objects.cc
     src/flatfile_db_properties.cc
@@ -327,6 +346,34 @@ endif()
 if(MYSQL_FOUND)
     include_directories(${MYSQL_INCLUDE_DIRS})
     target_link_libraries(moo ${MYSQL_LIBRARIES})
+endif()
+
+if(MDBX_VENDORED)
+    # The amalgamated source, built as libmdbx's own build would build it;
+    # its warnings are not ours to fix.
+    add_library(mdbx_vendored STATIC
+        src/dependencies/mdbx/mdbx.c
+        src/dependencies/mdbx/mdbx.c++)
+    target_compile_definitions(mdbx_vendored PRIVATE
+        NDEBUG
+        MDBX_BUILD_CXX=1
+        MDBX_BUILD_SHARED_LIBRARY=0
+        MDBX_DEBUG=0
+        MDBX_BUILD_FLAGS="cmake")
+    target_compile_options(mdbx_vendored PRIVATE -w)
+    set_target_properties(mdbx_vendored PROPERTIES
+        C_STANDARD 11
+        C_EXTENSIONS ON
+        POSITION_INDEPENDENT_CODE OFF)
+    target_link_libraries(moo mdbx_vendored)
+elseif(MDBX_FOUND)
+    include_directories(${MDBX_INCLUDE_DIR})
+    target_link_libraries(moo ${MDBX_LIBRARIES})
+endif()
+
+if(MDBX_FOUND AND LZ4_FOUND)
+    include_directories(${LZ4_INCLUDE_DIR})
+    target_link_libraries(moo ${LZ4_LIBRARIES})
 endif()
 
 if(OPENSSL_FOUND)

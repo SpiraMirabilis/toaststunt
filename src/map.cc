@@ -734,6 +734,60 @@ mapinsert(Var map, Var key, Var value)
     return _new;
 }
 
+static rbnode *
+rb_build_sorted(rbtree *tree, Var *keys, Var *values, size_t lo, size_t hi,
+                int depth, int max_depth)
+{
+    if (lo >= hi)
+        return nullptr;
+
+    size_t mid = lo + (hi - lo) / 2;
+    rbnode *n = new_node(tree, keys[mid], values[mid]);
+
+    if (!n)
+        panic_moo("MAP_FROM_SORTED: new_node failed");
+    /* Every level but the last is full, so with the last one red every
+     * path has the same number of black nodes.
+     */
+    n->red = depth == max_depth && max_depth > 0;
+    n->link[0] = rb_build_sorted(tree, keys, values, lo, mid,
+                                 depth + 1, max_depth);
+    n->link[1] = rb_build_sorted(tree, keys, values, mid + 1, hi,
+                                 depth + 1, max_depth);
+    return n;
+}
+
+/* Builds a map from COUNT pairs `keys[i]', `values[i]' whose keys are in
+ * strictly ascending order, as `compare()' has it without regard to case
+ * (the order of the pairs of an existing map); the caller must have made
+ * sure of that, since no keys are compared here.  Consumes every key and
+ * value.
+ */
+Var
+map_from_sorted(Var *keys, Var *values, size_t count)
+{
+    if (count == 0)
+        return new_map();
+
+    int max_depth = 0;
+
+    for (size_t n = count; n > 1; n >>= 1)
+        max_depth++;
+
+    Var m = empty_map();
+
+#ifdef MEMO_SIZE
+    ((var_metadata *) m.v.tree - 1)->size = 0;
+#endif
+    m.v.tree->root = rb_build_sorted(m.v.tree, keys, values, 0, count,
+                                     0, max_depth);
+    m.v.tree->size = count;
+#ifdef ENABLE_GC
+    gc_set_color(m.v.tree, GC_YELLOW);
+#endif
+    return m;
+}
+
 const rbnode *
 mapstrlookup(Var map, const char *key, Var *value, int case_matters)
 {
