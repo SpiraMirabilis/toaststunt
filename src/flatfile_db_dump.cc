@@ -1182,10 +1182,12 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
         }
         waif_after_saving();
 
-        if (w.needs_unicode() || unparse_new_escapes != escapes_before) {
+        if (w.needs_source() || w.needs_unicode()
+                || unparse_new_escapes != escapes_before) {
             if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_SET) != 0)
                 throw dbio_failed();
-            w.printf(header_format_string, DBV_Unicode);
+            w.printf(header_format_string,
+                     w.needs_source() ? DBV_Source : DBV_Unicode);
             if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_END) != 0)
                 throw dbio_failed();
         }

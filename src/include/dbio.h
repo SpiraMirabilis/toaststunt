@@ -158,6 +158,12 @@ public:
 				 * newline characters.
 				 */
 
+    bool needs_source() const { return _needs_source; }
+    void set_needs_source() { _needs_source = true; }
+				/* The same for DBV_Source: a program
+				 * written as its source.
+				 */
+
     void write_var(Var);
 
     void write_program(Program *);
@@ -171,6 +177,7 @@ private:
 
     FILE *_out;
     bool _needs_unicode = false;
+    bool _needs_source = false;
 };
 
 #endif				/* !DBIO_h */
