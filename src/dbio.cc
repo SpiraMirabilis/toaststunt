@@ -28,6 +28,7 @@
 #include <stdlib.h>
 
 #include "database.h"
+#include "color.h"
 #include "dbio.h"
 #include "list.h"
 #include "log.h"
@@ -245,6 +246,14 @@ DbReader::read_var()
             break;
         case TYPE_BOOL:
             r.v.truth = read_num();
+            break;
+        case TYPE_COLOR:
+            r.v.color = read_num();
+            if (_version < DBV_Source || !color_is_valid(r.v.color)) {
+                errlog("READ_VAR: Bad colour %" PRIdN " at DB file pos. %ld\n",
+                       r.v.color, ftell(_in));
+                r = zero;
+            }
             break;
         default:
             errlog("DBIO_READ_VAR: Unknown type (%d) at DB file pos. %ld\n",
@@ -530,6 +539,11 @@ DbWriter::write_var(Var v)
             break;
         case TYPE_BOOL:
             write_num(v.v.truth);
+            break;
+        case TYPE_COLOR:
+            /* servers before DBV_Source do not know this type */
+            set_needs_source();
+            write_num(v.v.color);
             break;
         default:
             errlog("DBIO_WRITE_VAR: Unknown type (%d)\n", (int)v.type);

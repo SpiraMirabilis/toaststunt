@@ -400,6 +400,7 @@ disassemble(Program * prog, Printer p, void *data)
                                 stream_printf(insn, " %s", error_name(v.v.err));
                                 break;
                             case TYPE_BYTES:
+                            case TYPE_COLOR:
                                 stream_add_char(insn, ' ');
                                 unparse_value(insn, v);
                                 break;

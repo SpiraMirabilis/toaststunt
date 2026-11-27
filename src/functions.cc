@@ -75,7 +75,8 @@ static registry bi_function_registries[] =
     register_argon2,
     register_spellcheck,
     register_curl,
-    register_mysql
+    register_mysql,
+    register_color
 };
 
 void

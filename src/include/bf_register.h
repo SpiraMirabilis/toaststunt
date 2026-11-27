@@ -45,3 +45,4 @@ extern void register_argon2(void);
 extern void register_spellcheck(void);
 extern void register_curl(void);
 extern void register_mysql(void);
+extern void register_color(void);

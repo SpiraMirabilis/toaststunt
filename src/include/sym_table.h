@@ -72,4 +72,7 @@ extern void free_names(Names *);
 /* Added in DBV_Unicode */
 #define SLOT_BYTES  24
 
+/* Added in DBV_Source */
+#define SLOT_COLOR  25
+
 #endif				/* !Sym_Table_h */

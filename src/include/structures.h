@@ -109,6 +109,7 @@ typedef enum {
     _TYPE_WAIF,         /* lightweight object; user-visible */
     TYPE_BOOL,			/* Experimental boolean type */
     _TYPE_BYTES,		/* sequence of bytes; user-visible */
+    TYPE_COLOR,			/* a colour; user-visible (see color.h) */
     /* THE END - complex aliases come next */
     TYPE_STR = (_TYPE_STR | TYPE_COMPLEX_FLAG),
     TYPE_FLOAT = (_TYPE_FLOAT),
@@ -178,6 +179,8 @@ struct AnonObject;
 				 * functions may make one, and it must not
 				 * reach code that expects text. */
 	Num num;		/* NUM, CATCH, FINALLY */
+	Num color;		/* COLOR: the same as `num', so that all
+				 * of it is set (see color.h) */
 	Objid obj;		/* OBJ */
 	enum error err;		/* ERR */
 	Var *list;		/* LIST */

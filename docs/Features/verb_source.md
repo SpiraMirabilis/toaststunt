@@ -68,7 +68,8 @@ source and line numbers included, when its verb is programmed again.
 ```
 
 followed by its lines, each written as a string value is. That makes the
-dump format version 19, which earlier servers cannot read. The version is
+dump format version 19, which earlier servers cannot read. (Colours need
+version 19 too; see [color.md](color.md).) The version is
 only as high as the contents need: a database in which no verb has
 source is written as 17 (or 18, see [unicode.md](unicode.md)) exactly as
 before. Programs without source are written as their listing, ended by a

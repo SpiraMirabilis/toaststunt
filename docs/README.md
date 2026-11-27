@@ -22,6 +22,7 @@ ToastStunt is a network accessible, multi-user, programmable, interactive system
 - MySQL / MariaDB client built-ins (optional; see [mysql.md](Features/mysql.md))
 - Unicode strings, connection and file encodings, and a bytes type (see [unicode.md](Features/unicode.md))
 - Verbs keep their code as it was written, comments included, with line numbers of that text (see [verb_source.md](Features/verb_source.md))
+- A colour type, with `$#FFFF00` and `$#yellow` literals and terminal codes for any colour depth (see [color.md](Features/color.md))
 - Perl Compatible Regular Expressions (PCRE)
 - [Argon2id Hashing](https://github.com/P-H-C/phc-winner-argon2)
 - 64-bit Integers (with the choice to fall back to 32-bit integers; $maxint and $minint set automatically)

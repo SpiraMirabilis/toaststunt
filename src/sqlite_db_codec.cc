@@ -20,6 +20,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "color.h"
 #include "dbio.h"
 #include "list.h"
 #include "log.h"
@@ -371,6 +372,14 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
     case TYPE_BOOL:
 	v = Var::new_bool(s.col_int(type_col + 1) != 0);
 	break;
+    case TYPE_COLOR:
+	v.type = TYPE_COLOR;
+	v.v.color = (Num) s.col_int(type_col + 1);
+	if (!color_is_valid(v.v.color)) {
+	    errlog("SQLITE: Invalid colour value %" PRIdN "\n", v.v.color);
+	    v.type = TYPE_NONE;
+	}
+	break;
     case _TYPE_STR:
 	v.type = TYPE_STR;
 	v.v.str = str_new(s.col_blob(type_col + 1));
@@ -501,6 +510,12 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 	v.type = TYPE_ERR;
 	v.v.num = 0;
 	v.v.err = (enum error) u;
+	break;
+    case TYPE_COLOR:
+	if (!get_varint(p, end, &u) || !color_is_valid((Num) u))
+	    return false;
+	v.type = TYPE_COLOR;
+	v.v.color = (Num) u;
 	break;
     case TYPE_BOOL:
 	if (p >= end || *p > 1)
@@ -1828,6 +1843,7 @@ bin_put(std::string& o, Var v, const Batch& b, int *refs)
     case TYPE_OBJ:
     case TYPE_ERR:
     case TYPE_BOOL:
+    case TYPE_COLOR:
     case TYPE_CATCH:
     case TYPE_FINALLY:
     case TYPE_STR:
@@ -1858,6 +1874,9 @@ bin_put(std::string& o, Var v, const Batch& b, int *refs)
 	break;
     case TYPE_BOOL:
 	o += (char) (v.v.truth ? 1 : 0);
+	break;
+    case TYPE_COLOR:
+	put_varint(o, (uint64_t) v.v.color);
 	break;
     case TYPE_STR:
     case TYPE_BYTES:
@@ -1946,6 +1965,9 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	break;
     case TYPE_BOOL:
 	s.bind_int(type_col + 1, v.v.truth ? 1 : 0);
+	break;
+    case TYPE_COLOR:
+	s.bind_int(type_col + 1, v.v.color);
 	break;
     case TYPE_STR:
     case TYPE_BYTES:

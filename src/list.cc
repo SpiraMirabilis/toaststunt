@@ -28,6 +28,7 @@
 
 #include "bf_register.h"
 #include "collection.h"
+#include "color.h"
 #include "config.h"
 #include "functions.h"
 #include "list.h"
@@ -411,6 +412,10 @@ stream_add_tostr(Stream * s, Var v)
         case TYPE_BOOL:
             stream_add_string(s, v.v.truth ? "true" : "false");
             break;
+        case TYPE_COLOR:
+            /* what makes a terminal write in the colour */
+            color_add_code(s, v.v.color, false, 0);
+            break;
         default:
             panic_moo("STREAM_ADD_TOSTR: Unknown Var type");
     }
@@ -455,6 +460,7 @@ print_map_to_stream(Var key, Var value, void *data, int first)
 }
 
 int unparse_new_escapes = 0;
+int unparse_new_colors = 0;
 
 /* A string as a MOO literal.  A newline, carriage return or NUL is
  * always written as an escape (and counted in `unparse_new_escapes',
@@ -575,6 +581,10 @@ unparse_value(Stream * s, Var v, int escape_controls)
     case TYPE_BYTES:
 	unparse_bytes(s, v.v.str);
 	break;
+        case TYPE_COLOR:
+            color_add_literal(s, v.v.color);
+            unparse_new_colors++;
+            break;
         case TYPE_LIST:
         {
             const char *sep = "";
@@ -1213,7 +1223,8 @@ void sort_callback(Var arglist, Var *ret, void *extra_data)
     for (int count = 1; count <= list_length; count++)
     {
         var_type type = arglist.v.list[list_to_sort].v.list[count].type;
-        if (type != type_to_sort || type == TYPE_LIST || type == TYPE_MAP || type == TYPE_ANON || type == TYPE_WAIF)
+        if (type != type_to_sort || type == TYPE_LIST || type == TYPE_MAP || type == TYPE_ANON || type == TYPE_WAIF
+                || type == TYPE_COLOR)  /* colours have no order */
         {
             ret->type = TYPE_ERR;
             ret->v.err = E_TYPE;

@@ -20,6 +20,7 @@
 #include <stdarg.h>
 
 #include "collection.h"
+#include "color.h"
 #include "config.h"
 #include "database.h"
 #include "dbio.h"
@@ -1112,7 +1113,7 @@ do_test:
                     free_var(key);
                     free_var(value);
                     free_var(map);
-                    PUSH_TYPE_MISMATCH(9, key.type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES);
+                    PUSH_TYPE_MISMATCH(10, key.type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES, TYPE_COLOR);
                 } else {
                     r = mapinsert(map, key, value);
                     if (value_bytes(r) <= server_int_option_cached(SVO_MAX_MAP_VALUE_BYTES))
@@ -1341,7 +1342,9 @@ do_test:
                         comparison = ans.v.num;
                         goto finish_comparison;
                     }
-                } else if (rhs.type != lhs.type || rhs.type == TYPE_LIST || rhs.type == TYPE_MAP) {
+                } else if (rhs.type != lhs.type || rhs.type == TYPE_LIST || rhs.type == TYPE_MAP
+                           || rhs.type == TYPE_COLOR) {
+                    /* (colours have no order) */
                     free_var(rhs);
                     free_var(lhs);
                     PUSH_TYPE_MISMATCH(1, rhs.type, lhs.type);
@@ -1746,7 +1749,7 @@ finish_comparison:
                     Var value;
                     const rbnode *node;
                     if (index.is_collection() && TYPE_ANON != index.type) {
-                        PUSH_TYPE_MISMATCH(9, index.type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES);
+                        PUSH_TYPE_MISMATCH(10, index.type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES, TYPE_COLOR);
                     } else if (!(node = maplookup(list, index, &value, 0))) {
                         PUSH_ERROR(E_RANGE);
                     } else {
@@ -1794,7 +1797,7 @@ finish_comparison:
                     free_var(to);
                     free_var(from);
                     free_var(base);
-                    PUSH_TYPE_MISMATCH(9, to_from_type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES);
+                    PUSH_TYPE_MISMATCH(10, to_from_type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES, TYPE_COLOR);
                 } else if ((base.type == TYPE_LIST || is_strlike(base))
                            && (to.type != TYPE_INT || from.type != TYPE_INT)) {
                     var_type to_from_type = to.type != TYPE_INT ? to.type : from.type;
@@ -2177,6 +2180,15 @@ finish_comparison:
                     STORE_STATE_VARIABLES();
                     err = call_verb2(_class, verb.v.str, obj, args, 0, DEFAULT_THREAD_MODE);
                     LOAD_STATE_VARIABLES();
+                } else if (obj.type == TYPE_COLOR && color_has_verb(verb.v.str)) {
+                    /* the verbs that every colour has */
+                    Var r;
+
+                    err = color_call_verb(obj.v.color, verb.v.str, args, &r);
+                    if (err == E_NONE) {
+                        free_var(args);
+                        PUSH(r);
+                    }
                 } else {
                     Objid recv = NOTHING;
                     std::optional<PropRef> h;
@@ -2209,6 +2221,7 @@ else if (obj.type == TYPE_##t1) {           \
                     MATCH_TYPE(ERR, err)
                     MATCH_TYPE(LIST, list)
                     MATCH_TYPE(MAP, map)
+                    MATCH_TYPE(COLOR, color)
 #undef          MATCH_TYPE
 
                     free_var(system);
@@ -2360,7 +2373,7 @@ else if (obj.type == TYPE_##t1) {           \
                             free_var(from);
                             free_var(base);
                             free_var(value);
-                            PUSH_TYPE_MISMATCH(9, to_from_type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES);
+                            PUSH_TYPE_MISMATCH(10, to_from_type, TYPE_STR, TYPE_INT, TYPE_OBJ, TYPE_ERR, TYPE_FLOAT, TYPE_ANON, TYPE_WAIF, TYPE_BOOL, TYPE_BYTES, TYPE_COLOR);
                         } else if ((base.type == TYPE_LIST || is_strlike(base))
                                    && (to.type != TYPE_INT || from.type != TYPE_INT)) {
                             var_type to_from_type = to.type != TYPE_INT ? to.type : from.type;
@@ -3975,27 +3988,32 @@ stored_program_version(DbWriter& w, Program * prog, int f_index)
         w.set_needs_source();
         return prog->version;
     }
-    if (program_needs_unicode(prog, f_index)) {
+    DB_Version needed = program_needed_version(prog, f_index);
+
+    if (needed >= DBV_Source)
+        w.set_needs_source();
+    else if (needed >= DBV_Unicode)
         w.set_needs_unicode();
-        return DBV_Unicode;
-    }
-    return DBV_Bool;
+    return needed;
 }
 
 void
 write_rt_env(DbWriter& w, Program * prog, Var * rt_env, DB_Version version)
 {
     /* `version' is from stored_program_version(): written as an older
-     * version, the variables do not include BYTES, unless the program
-     * has a variable of its own with that name. */
+     * version, the variables do not include BYTES or COLOR, which that
+     * version does not have, unless the program has a variable of its
+     * own with that name. */
     unsigned size = prog->num_var_names;
-    bool skip = prog->version >= DBV_Unicode && version < DBV_Unicode
-	&& !program_uses_bytes_slot(prog);
+    bool skip_bytes = prog->version >= DBV_Unicode && version < DBV_Unicode
+	&& !program_uses_slot(prog, SLOT_BYTES);
+    bool skip_color = prog->version >= DBV_Source && version < DBV_Source
+	&& !program_uses_slot(prog, SLOT_COLOR);
     unsigned i;
 
-    w.printf("%d variables\n", skip ? size - 1 : size);
+    w.printf("%d variables\n", size - skip_bytes - skip_color);
     for (i = 0; i < size; i++) {
-	if (skip && i == SLOT_BYTES)
+	if ((skip_bytes && i == SLOT_BYTES) || (skip_color && i == SLOT_COLOR))
 	    continue;
 	w.write_string(prog->var_names[i]);
         w.write_var(rt_env[i]);

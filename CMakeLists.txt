@@ -216,6 +216,7 @@ set(src_CXXSRCS
     src/ast.cc
     src/base64.cc
     src/code_gen.cc
+    src/color.cc
     src/collection.cc
     src/crypto.cc
     src/flatfile_db_dump.cc

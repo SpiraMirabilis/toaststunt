@@ -19,6 +19,7 @@
  * Routines for initializing, loading, dumping, and shutting down the database
  *****************************************************************************/
 
+#include <algorithm>
 #include <unordered_set>
 #include <utility>
 
@@ -1039,45 +1040,56 @@ FlatFileDatabase::read_db_file(DbReader& r)
 
 /*********** File-level Output ***********/
 
-/* What the stored source of a verb says about the format a dump needs
- * (see write_db_file()): 1 if only DBV_Unicode can express it (a
- * character outside ASCII, a new string escape, a bytes literal), 0 if
- * not, and -1 if it mentions `bytes', which only the parsed program can
- * settle: a variable it assigns to is its own in any format, but read
- * without being assigned it is the built-in BYTES.  String literals are
- * skipped, so their text is not taken for code.
+/* What the stored listing of a verb says about the format a dump needs
+ * (see write_db_file()): DBV_Source if only that can express it (a
+ * colour literal), DBV_Unicode if that can (a character outside ASCII,
+ * a new string escape, a bytes literal), and DBV_Bool if neither.
+ * *ASK is the version it may need besides, if it mentions `bytes'
+ * (DBV_Unicode) or `color' (DBV_Source), which only the parsed program
+ * can settle: a variable it assigns to is its own in any format, but
+ * read without being assigned it is the built-in BYTES or COLOR.  It is
+ * DBV_Bool otherwise.  String literals are skipped, so their text is not
+ * taken for code.
  */
-static int
-source_needs_unicode(const std::string& s)
+static DB_Version
+source_needed_version(const std::string& s, DB_Version *ask)
 {
     auto ident = [](char c) { return isalnum((unsigned char) c) || c == '_'; };
+    auto word = [&](size_t k, const char *w) {
+        size_t len = strlen(w);
+        return (k == 0 || !ident(s[k - 1])) && s.size() - k >= len
+               && !strncasecmp(s.data() + k, w, len)
+               && (k + len == s.size() || !ident(s[k + len]));
+    };
     size_t n = s.size();
-    bool bytes_word = false;
+    DB_Version needs = DBV_Bool;
 
+    *ask = DBV_Bool;
     for (size_t k = 0; k < n; k++) {
         unsigned char c = s[k];
 
         if (c & 0x80)
-            return 1;
-        if (c == '"') {
+            needs = std::max(needs, DBV_Unicode);
+        else if (c == '"') {
             if (k > 0 && s[k - 1] == 'b' && (k < 2 || !ident(s[k - 2])))
-                return 1;               /* b"..." */
+                needs = std::max(needs, DBV_Unicode);   /* b"..." */
             for (k++; k < n && s[k] != '"'; k++)
                 if (s[k] & 0x80)
-                    return 1;
+                    needs = std::max(needs, DBV_Unicode);
                 else if (s[k] == '\\') {
                     if (k + 1 < n && s[k + 1] != '"' && s[k + 1] != '\\')
-                        return 1;       /* an escape older servers lack */
+                        needs = std::max(needs, DBV_Unicode);
+                                        /* an escape older servers lack */
                     k++;
                 }
-            continue;
-        }
-        if ((c == 'b' || c == 'B') && (k == 0 || !ident(s[k - 1]))
-                && n - k >= 5 && !strncasecmp(s.data() + k, "bytes", 5)
-                && (k + 5 == n || !ident(s[k + 5])))
-            bytes_word = true;
+        } else if (c == '$' && k + 1 < n && s[k + 1] == '#')
+            return DBV_Source;          /* a colour */
+        else if ((c == 'b' || c == 'B') && word(k, "bytes"))
+            *ask = std::max(*ask, DBV_Unicode);
+        else if ((c == 'c' || c == 'C') && word(k, "color"))
+            *ask = DBV_Source;
     }
-    return bytes_word ? -1 : 0;
+    return needs;
 }
 
 int
@@ -1092,11 +1104,12 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
     volatile int success = 1;
 
     /* The dump is written as DBV_Bool unless it turns out to hold
-     * something only DBV_Unicode can express.  That is known only at the
-     * end, so the header, whose length is the same for both, is written
-     * again then.
+     * something only DBV_Unicode or DBV_Source can express.  That is
+     * known only at the end, so the header, whose length is the same for
+     * all three, is written again then.
      */
     int escapes_before = unparse_new_escapes;
+    int colors_before = unparse_new_colors;
 
     try {
         waif_before_saving();
@@ -1161,15 +1174,22 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
                              */
                             bool written;
                             std::string source = stored_source(o, vi, &written);
-                            int needs = written ? 0 : source_needs_unicode(source);
+                            DB_Version ask = DBV_Bool;
+                            DB_Version needs = written ? DBV_Bool
+                                    : source_needed_version(source, &ask);
 
                             if (written)
                                 w.write_source(source.data(), source.size());
-                            else if (needs < 0
+                            else if (ask > needs
                                     && need_program(o, vi) != unloaded_program)
                                 w.write_program(v->program);
                             else {
-                                if (needs)
+                                /* (without the program, the most it
+                                 * may need) */
+                                needs = std::max(needs, ask);
+                                if (needs >= DBV_Source)
+                                    w.set_needs_source();
+                                else if (needs >= DBV_Unicode)
                                     w.set_needs_unicode();
                                 w.printf("%s.\n", source.c_str());
                             }
@@ -1185,12 +1205,15 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
         }
         waif_after_saving();
 
-        if (w.needs_source() || w.needs_unicode()
+        bool needs_source = w.needs_source()
+                            || unparse_new_colors != colors_before;
+
+        if (needs_source || w.needs_unicode()
                 || unparse_new_escapes != escapes_before) {
             if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_SET) != 0)
                 throw dbio_failed();
             w.printf(header_format_string,
-                     w.needs_source() ? DBV_Source : DBV_Unicode);
+                     needs_source ? DBV_Source : DBV_Unicode);
             if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_END) != 0)
                 throw dbio_failed();
         }
