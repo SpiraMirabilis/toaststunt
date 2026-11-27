@@ -36,6 +36,7 @@
 #include "functions.h"
 #include "json.h"
 #include "list.h"
+#include "log.h"
 #include "map.h"
 #include "moosql.h"
 #include "network.h"
@@ -752,6 +753,12 @@ bf_mysql_ping(Var arglist, Byte next, void *vdata, Objid progr)
 void
 register_mysql(void)
 {
+    /* The client library must be set up before anything else uses it
+     * (mysql_escape_string() without a connection included), and before
+     * there are other threads. */
+    if (mysql_library_init(0, nullptr, nullptr) != 0)
+        errlog("MYSQL: Cannot initialize the client library\n");
+
     register_function("mysql_connect", 5, 6, bf_mysql_connect,
                       TYPE_STR, TYPE_INT, TYPE_STR, TYPE_STR, TYPE_STR, TYPE_OBJ);
     register_function("mysql_close", 1, 1, bf_mysql_close, TYPE_OBJ);
