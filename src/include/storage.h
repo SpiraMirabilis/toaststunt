@@ -55,7 +55,17 @@ typedef struct var_metadata {
 #else
     uint32_t chars;
 #endif
+    /* Pads the header to 16 bytes, so that what follows it (the values
+     * of a list, a map's tree, an anonymous object, a waif) is as aligned
+     * as malloc() made the block.  At 12 bytes, every pointer, Num and
+     * double in them was 4 bytes off 8-byte alignment: undefined
+     * behaviour, a trap on strict-alignment CPUs, and invisible to
+     * LeakSanitizer, which then reported live values as leaked. */
+    uint32_t padding;
 } var_metadata;
+
+static_assert(sizeof(var_metadata) == 16,
+	      "var_metadata must be 16 bytes so mymalloc() payloads keep malloc()'s alignment");
 
 static inline uint32_t
 addref(const void *ptr)
