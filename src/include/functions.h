@@ -78,7 +78,8 @@ typedef package(*bf_type) (Var, Byte, void *, Objid);
 typedef void (*bf_write_type) (DbWriter&, void *vdata);
 typedef void *(*bf_read_type) (DbReader&);
 
-#define MAX_FUNC         256
+#define MAX_FUNC         1024	/* numbers from 256 on take two bytes in
+				 * the code (EOP_BI_FUNC_CALL_2) */
 #define FUNC_NOT_FOUND   MAX_FUNC
 /* valid function numbers are 0 - 255, or a total of 256 of them.
    function number 256 is reserved for func_not_found signal.

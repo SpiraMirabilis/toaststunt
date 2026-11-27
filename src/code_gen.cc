@@ -822,8 +822,14 @@ generate_expr(Expr * expr, State * state)
             break;
         case EXPR_CALL:
             generate_arg_list(expr->e.call.args, state);
-            emit_byte(OP_BI_FUNC_CALL, state);
-            emit_byte(expr->e.call.func, state);
+            if (expr->e.call.func < 256) {
+                emit_byte(OP_BI_FUNC_CALL, state);
+                emit_byte(expr->e.call.func, state);
+            } else {
+                emit_extended_byte(EOP_BI_FUNC_CALL_2, state);
+                emit_byte(expr->e.call.func >> 8, state);
+                emit_byte(expr->e.call.func & 0xFF, state);
+            }
             break;
         case EXPR_VERB:
             generate_expr(expr->e.verb.obj, state);

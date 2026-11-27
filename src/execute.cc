@@ -814,6 +814,7 @@ run(char raise, enum error resumption_error, Var * result)
     Var *rts;           /* next empty slot */
     enum Opcode op;
     Var error_var;
+    unsigned bi_func_to_call = 0;       /* see OP_BI_FUNC_CALL */
     enum outcome outcome;
 
     /** a bunch of macros that work *ONLY* inside run() **/
@@ -2266,11 +2267,12 @@ else if (obj.type == TYPE_##t1) {           \
             break;
 
             case OP_BI_FUNC_CALL:
+                bi_func_to_call = READ_BYTES(bv, 1);    /* 1 == numbytes of func_id */
+            call_bi_func_to_call:       /* from EOP_BI_FUNC_CALL_2 */
             {
-                unsigned func_id;
+                unsigned func_id = bi_func_to_call;
                 Var args;
 
-                func_id = READ_BYTES(bv, 1);    /* 1 == numbytes of func_id */
                 args = POP();   /* should be list */
                 if (args.type != TYPE_LIST) {
                     free_var(args);
@@ -2896,6 +2898,10 @@ else if (obj.type == TYPE_##t1) {           \
                             PUSH(ans);
                     }
                     break;
+
+                    case EOP_BI_FUNC_CALL_2:
+                        bi_func_to_call = READ_BYTES(bv, 2);
+                        goto call_bi_func_to_call;
 
                     case EOP_COMPLEMENT:
                     {
@@ -4095,7 +4101,9 @@ check_pc_validity(Program * prog, int which_vector, unsigned pc)
      */
     return (pc < bc->size
             && (bc->vector[pc - 1] == OP_CALL_VERB
-                || bc->vector[pc - 2] == OP_BI_FUNC_CALL));
+                || bc->vector[pc - 2] == OP_BI_FUNC_CALL
+                || (pc >= 4 && bc->vector[pc - 4] == OP_EXTENDED
+                    && bc->vector[pc - 3] == EOP_BI_FUNC_CALL_2)));
 }
 
 int

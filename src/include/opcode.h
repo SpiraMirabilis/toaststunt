@@ -40,6 +40,11 @@ enum Extended_Opcode {
     EOP_BITOR, EOP_BITAND, EOP_BITXOR,
     EOP_BITSHL, EOP_BITSHR, EOP_COMPLEMENT,
 
+    /* a call of a built-in function numbered 256 or more, which takes
+     * two bytes; OP_BI_FUNC_CALL has one for the others, so the code of
+     * a program that calls none of these is as it always was */
+    EOP_BI_FUNC_CALL_2,
+
     Last_Extended_Opcode = 255
 };
 

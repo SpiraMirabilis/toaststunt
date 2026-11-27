@@ -119,7 +119,8 @@ struct mapping ext_mappings[] =
     {EOP_BITXOR, "BITXOR"},
     {EOP_BITSHL, "BITSHL"},
     {EOP_BITSHR, "BITSHR"},
-    {EOP_COMPLEMENT, "COMPLEMENT"}
+    {EOP_COMPLEMENT, "COMPLEMENT"},
+    {EOP_BI_FUNC_CALL_2, "CALL_FUNC"}
 };
 
 static void
@@ -302,6 +303,9 @@ disassemble(Program * prog, Printer p, void *data)
                     case EOP_FIRST:
                     case EOP_LAST:
                         stream_printf(insn, " %d", ADD_BYTES(bc.numbytes_stack));
+                        break;
+                    case EOP_BI_FUNC_CALL_2:
+                        stream_printf(insn, " %s", name_func_by_num(ADD_BYTES(2)));
                         break;
                     case EOP_SCATTER:
                     {

@@ -881,6 +881,20 @@ finish_extended_binary:
                         push_expr((Expr *)HOT_OP2(e->e.bin.lhs, e->e.bin.rhs, e));
                         break;
 
+                    case EOP_BI_FUNC_CALL_2:
+                    {
+                        Expr *a = pop_expr();
+
+                        if (a->kind != EXPR_LIST)
+                            panic_moo("Missing arglist for BI_FUNC_CALL in DECOMPILE!");
+                        e = alloc_expr(EXPR_CALL);
+                        e->e.call.args = a->e.list;
+                        dealloc_node(a);
+                        e->e.call.func = READ_BYTES(2);
+                        push_expr((Expr *)HOT_OP1(a, e));
+                    }
+                    break;
+
                     case EOP_COMPLEMENT:
                         e = alloc_expr(EXPR_COMPLEMENT);
                         e->e.expr = pop_expr();
