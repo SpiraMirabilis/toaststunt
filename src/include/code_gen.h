@@ -20,3 +20,9 @@
 #include "version.h"
 
 extern Program *generate_code(Stmt *, DB_Version);
+
+extern bool code_gen_short_bi_calls;
+				/* Call every built-in function as if its
+				 * number fit in one byte, as on a server
+				 * with fewer than 256 of them (see
+				 * parse_program_stunt_fork()). */

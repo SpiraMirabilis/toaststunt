@@ -530,6 +530,8 @@ emit_var_op(Opcode op, unsigned slot, State * state)
 #endif              /* BYTECODE_REDUCE_REF */
 }
 
+bool code_gen_short_bi_calls = false;
+
 static void generate_expr(Expr *, State *);
 
 static void
@@ -822,9 +824,9 @@ generate_expr(Expr * expr, State * state)
             break;
         case EXPR_CALL:
             generate_arg_list(expr->e.call.args, state);
-            if (expr->e.call.func < 256) {
+            if (expr->e.call.func < 256 || code_gen_short_bi_calls) {
                 emit_byte(OP_BI_FUNC_CALL, state);
-                emit_byte(expr->e.call.func, state);
+                emit_byte(expr->e.call.func & 0xFF, state);
             } else {
                 emit_extended_byte(EOP_BI_FUNC_CALL_2, state);
                 emit_byte(expr->e.call.func >> 8, state);

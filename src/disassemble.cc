@@ -20,6 +20,7 @@
 #include "bf_register.h"
 #include "config.h"
 #include "database.h"
+#include "disassemble.h"
 #include "functions.h"
 #include "list.h"
 #include "opcode.h"
@@ -424,6 +425,136 @@ disassemble(Program * prog, Printer p, void *data)
 
     free_stream(s);
     free_stream(insn);
+}
+
+static unsigned
+read_operand(const Bytecodes& bc, unsigned pc, unsigned length)
+{
+    unsigned arg = 0;
+
+    while (length--)
+        arg = (arg << 8) + bc.vector[pc++];
+    return arg;
+}
+
+unsigned
+next_insn(const Bytecodes& bc, unsigned pc, Insn *insn)
+{
+    unsigned b, i, n;
+
+#define SKIP(nb) (pc += (nb))
+#define READ(nb) (pc += (nb), read_operand(bc, pc - (nb), (nb)))
+    if (pc >= bc.size)
+        return 0;
+    b = bc.vector[pc++];
+    insn->label = 0;
+    if (IS_PUSH_n(b))
+        insn->kind = OP_G_PUSH;
+    else if (IS_PUT_n(b))
+        insn->kind = OP_G_PUT;
+#ifdef BYTECODE_REDUCE_REF
+    else if (IS_PUSH_CLEAR_n(b))
+        insn->kind = OP_G_PUSH_CLEAR;
+#endif /* BYTECODE_REDUCE_REF */
+    else if (IS_OPTIM_NUM_OPCODE(b))
+        insn->kind = b;
+    else if (b == OP_EXTENDED) {
+        if (pc >= bc.size)
+            return 0;
+        b = bc.vector[pc++];
+        insn->kind = 256 + b;
+        switch ((Extended_Opcode) b) {
+            case EOP_WHILE_ID:
+            case EOP_FOR_LIST_1:
+                SKIP(bc.numbytes_var_name + bc.numbytes_label);
+                break;
+            case EOP_EXIT_ID:
+                SKIP(bc.numbytes_var_name);
+            /* fall thru */
+            case EOP_EXIT:
+                SKIP(bc.numbytes_stack);
+                if (pc + bc.numbytes_label > bc.size)
+                    return 0;
+                insn->label = READ(bc.numbytes_label);
+                break;
+            case EOP_TRY_FINALLY:
+                if (pc + bc.numbytes_label > bc.size)
+                    return 0;
+                insn->label = READ(bc.numbytes_label);
+                break;
+            case EOP_PUSH_LABEL:
+            case EOP_END_CATCH:
+            case EOP_END_EXCEPT:
+                SKIP(bc.numbytes_label);
+                break;
+            case EOP_TRY_EXCEPT:
+                SKIP(1);
+                break;
+            case EOP_FIRST:
+            case EOP_LAST:
+                SKIP(bc.numbytes_stack);
+                break;
+            case EOP_BI_FUNC_CALL_2:
+                insn->kind = OP_BI_FUNC_CALL;
+                SKIP(2);
+                break;
+            case EOP_SCATTER:
+                if (pc >= bc.size)
+                    return 0;
+                n = bc.vector[pc];
+                SKIP(3);
+                for (i = 0; i < n; i++)
+                    SKIP(bc.numbytes_var_name + bc.numbytes_label);
+                SKIP(bc.numbytes_label);
+                break;
+            case EOP_FOR_LIST_2:
+                SKIP(2 * bc.numbytes_var_name + bc.numbytes_label);
+                break;
+            default:
+                break;
+        }
+    } else {
+        insn->kind = b;
+        switch ((Opcode) b) {
+            case OP_IF:
+            case OP_IF_QUES:
+            case OP_EIF:
+            case OP_AND:
+            case OP_OR:
+            case OP_JUMP:
+            case OP_WHILE:
+                SKIP(bc.numbytes_label);
+                break;
+            case OP_FORK:
+                SKIP(bc.numbytes_fork);
+                break;
+            case OP_FORK_WITH_ID:
+                SKIP(bc.numbytes_fork + bc.numbytes_var_name);
+                break;
+            case OP_FOR_LIST:
+            case OP_FOR_RANGE:
+                SKIP(bc.numbytes_var_name + bc.numbytes_label);
+                break;
+            case OP_G_PUSH:
+#ifdef BYTECODE_REDUCE_REF
+            case OP_G_PUSH_CLEAR:
+#endif /* BYTECODE_REDUCE_REF */
+            case OP_G_PUT:
+                SKIP(bc.numbytes_var_name);
+                break;
+            case OP_IMM:
+                SKIP(bc.numbytes_literal);
+                break;
+            case OP_BI_FUNC_CALL:
+                SKIP(1);
+                break;
+            default:
+                break;
+        }
+    }
+#undef SKIP
+#undef READ
+    return pc <= bc.size ? pc : 0;
 }
 
 static void

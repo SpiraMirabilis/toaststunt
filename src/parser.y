@@ -844,6 +844,8 @@ static Parser_Client    client;
 static void            *client_data;
 static Names           *local_names;
 static int              bytes_name_seen, color_name_seen;
+static int              stunt_fork_slots = -1;
+				/* see parse_program_stunt_fork() */
 
 static int
 find_id(char *name)
@@ -855,7 +857,9 @@ find_id(char *name)
      * built-in variable now; keeping the spelling the program uses
      * first leaves such code as it was written.  The same goes for
      * COLOR. */
-    if (slot == SLOT_BYTES && language_version >= DBV_Unicode
+    if (stunt_fork_slots >= 0)
+	;	/* the slots are the fork's */
+    else if (slot == SLOT_BYTES && language_version >= DBV_Unicode
 	&& !bytes_name_seen) {
 	bytes_name_seen = 1;
 	free_str(local_names->names[slot]);
@@ -1674,6 +1678,20 @@ parse_program_with_source(DB_Version version, Parser_Client c, void *data)
 }
 
 Program *
+parse_program_stunt_fork(DB_Version version, unsigned extra_slots,
+			 Parser_Client c, void *data)
+{
+    Program *prog;
+
+    stunt_fork_slots = extra_slots;
+    code_gen_short_bi_calls = true;
+    prog = parse_program(version, c, data);
+    code_gen_short_bi_calls = false;
+    stunt_fork_slots = -1;
+    return prog;
+}
+
+Program *
 parse_program(DB_Version version, Parser_Client c, void *data)
 {
     extern int  yyparse();
@@ -1687,7 +1705,14 @@ parse_program(DB_Version version, Parser_Client c, void *data)
     lineno = 1;
     client = c;
     client_data = data;
-    local_names = new_builtin_names(version);
+    if (stunt_fork_slots >= 0) {
+	local_names = new_builtin_names(DBV_Anon);
+	if (stunt_fork_slots >= 1)
+	    find_or_add_name(&local_names, "BYTES");
+	if (stunt_fork_slots >= 2)
+	    find_or_add_name(&local_names, "COLOR");
+    } else
+	local_names = new_builtin_names(version);
     dollars_ok = 0; /* true when the special symbols `^' and `$' are valid */
     loop_stack = 0;
     language_version = version;

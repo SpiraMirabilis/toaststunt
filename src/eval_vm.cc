@@ -98,7 +98,7 @@ write_vm(DbWriter& w, vm the_vm)
 }
 
 vm
-read_vm(DbReader& r, int task_id)
+read_vm(DbReader& r, int task_id, bool *dropped)
 {
     unsigned i, top, func_id, max;
     int vector;
@@ -125,11 +125,19 @@ read_vm(DbReader& r, int task_id)
     the_vm->root_activ_vector = vector;
     the_vm->func_id = func_id;
 
+    bool drop = false;
+
     for (i = 0; i <= top; i++)
         if (!read_activ(r, &the_vm->activ_stack[i],
-                        i == 0 ? vector : MAIN_VECTOR)) {
+                        i == 0 ? vector : MAIN_VECTOR,
+                        dropped ? &drop : nullptr)) {
             errlog("READ_VM: Bad activ number %d\n", i);
             return nullptr;
         }
+    if (drop) {
+        drop_loaded_vm(the_vm);
+        *dropped = true;
+        return nullptr;
+    }
     return the_vm;
 }

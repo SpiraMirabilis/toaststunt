@@ -85,7 +85,8 @@ public:
 				 * this server added in its versions 14 to 17
 				 * is there; type codes 13 and 14 are bytes
 				 * and colours; and the program counters of
-				 * tasks are for the fork's code.
+				 * tasks are for the fork's code (see
+				 * translate_stunt_fork_activ()).
 				 */
 
     void read_line(char *s, int n);

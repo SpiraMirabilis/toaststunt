@@ -38,4 +38,15 @@ extern Program *parse_list_as_program(Var code, Var * errors);
 extern Program *parse_program_with_source(DB_Version, Parser_Client, void *);
 extern Program *parse_list_as_source(Var code, Var * errors);
 
+/* Compiles a program as the stunt fork did, for finding the places in
+ * its code that the program counters of the fork's tasks refer to (see
+ * stunt_fork.cc).  Its built-in variables are Stunt's and then BYTES, if
+ * EXTRA_SLOTS is 1 or 2, and COLOR, if it is 2: the fork's versions 13,
+ * 14 and 15.  Every call of a built-in function takes two bytes, as there
+ * were fewer than 256.  The result is only for comparing code; it is not
+ * to be run.
+ */
+extern Program *parse_program_stunt_fork(DB_Version, unsigned extra_slots,
+					 Parser_Client, void *);
+
 #endif

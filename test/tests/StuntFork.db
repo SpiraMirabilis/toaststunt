@@ -1,0 +1,2276 @@
+** LambdaMOO Database, Format Version 15 **
+3
+3
+4
+7
+0 values pending finalization
+0 clocks
+1 queued tasks
+3 8 1795793028 1144552270
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+forkv
+forkv
+33 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+-1
+verb
+2
+forkv
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+w1
+0
+1
+w2
+0
+2
+w3
+0
+3
+w4
+0
+4
+w5
+0
+5
+w6
+0
+6
+w7
+0
+7
+w8
+0
+8
+w9
+0
+9
+w10
+0
+10
+w11
+6
+.src 9
+w1 = 1; w2 = 2; w3 = 3; w4 = 4; w5 = 5; w6 = 6; w7 = 7; w8 = 8; w9 = 9; w10 = 10;
+fork (0)
+  w11 = 11;
+  suspend(5);
+  #0.r_fork = {w1, w10, w11};
+endfork
+fork (4)
+  #0.r_later = {w2, w9};
+endfork
+8 suspended tasks
+1795793028 1861715661 0
+0
+10
+0
+1 0 0 50
+language version 13
+fork (0)
+#8:many();
+endfork
+return 1;
+.
+20 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+6 0 5
+language version 15
+.src 5
+a1 = 1; a2 = 2; a3 = 3; a4 = 4; a5 = 5; a6 = 6; a7 = 7; a8 = 8; a9 = 9; a10 = 10; a11 = 11; a12 = 12;
+b = b"ab"; c = $#red;
+n = tonum("5") + length(encode("\u{e9}")) + length(sqlite_handles());
+suspend(5);
+#0.r_many = {a1, a7, a12, b, c, n, typeof(b) == BYTES, typeof(c) == COLOR, BYTES, COLOR};
+37 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+-1
+verb
+2
+many
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+a1
+0
+1
+a2
+0
+2
+a3
+0
+3
+a4
+0
+4
+a5
+0
+5
+a6
+0
+6
+a7
+0
+7
+a8
+0
+8
+a9
+0
+9
+a10
+0
+10
+a11
+0
+11
+a12
+0
+12
+b
+13
+YWI=
+c
+14
+16777217
+n
+0
+7
+0 rt_stack slots in use
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+many
+many
+6
+76 0 74
+1795793028 776547402 0
+0
+10
+0
+1 0 0 50
+language version 13
+fork (0)
+#8:trye();
+endfork
+return 1;
+.
+20 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+6 0 5
+language version 15
+.src 9
+x1 = 1; x2 = 2; x3 = 3; x4 = 4; x5 = 5; x6 = 6; x7 = 7; x8 = 8; x9 = 9; x10 = 10;
+try
+  suspend(5);
+  r = "body";
+  raise(E_PERM);
+except e (E_PERM)
+  r = {r, "except", x10};
+endtry
+#0.r_try = r;
+34 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+-1
+verb
+2
+trye
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+x1
+0
+1
+x2
+0
+2
+x3
+0
+3
+x4
+0
+4
+x5
+0
+5
+x6
+0
+6
+x7
+0
+7
+x8
+0
+8
+x9
+0
+9
+x10
+0
+10
+r
+6
+e
+6
+3 rt_stack slots in use
+4
+1
+3
+3
+0
+58
+7
+1
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+trye
+trye
+6
+43 0 41
+1795793028 1099561127 0
+0
+10
+0
+2 0 0 50
+language version 13
+fork (0)
+#8:catchx();
+endfork
+return 1;
+.
+20 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+6 0 5
+language version 15
+.src 3
+y1 = 1; y2 = 2; y3 = 3; y4 = 4; y5 = 5; y6 = 6; y7 = 7; y8 = 8; y9 = 9; y10 = 10;
+v = `this:inner() ! E_INVARG => "caught"';
+#0.r_catch = {v, y10};
+33 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+-1
+verb
+2
+catchx
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+y1
+0
+1
+y2
+0
+2
+y3
+0
+3
+y4
+0
+4
+y5
+0
+5
+y6
+0
+6
+y7
+0
+7
+y8
+0
+8
+y9
+0
+9
+y10
+0
+10
+v
+6
+3 rt_stack slots in use
+4
+1
+3
+13
+0
+46
+7
+1
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+catchx
+catchx
+6
+43 0 42
+language version 15
+.src 2
+suspend(5);
+raise(E_INVARG);
+22 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+8
+verb
+2
+inner
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+0 rt_stack slots in use
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+inner
+inner
+6
+4 0 2
+1795793028 2132097873 0
+0
+10
+0
+1 0 0 50
+language version 13
+fork (0)
+#8:finexit();
+endfork
+return 1;
+.
+20 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+6 0 5
+language version 15
+.src 12
+z1 = 1; z2 = 2; z3 = 3; z4 = 4; z5 = 5; z6 = 6; z7 = 7; z8 = 8; z9 = 9; z10 = 10;
+r = {};
+while (1)
+  try
+    r = {@r, "body"};
+    break;
+  finally
+    suspend(5);
+    r = {@r, "finally", z9};
+  endtry
+endwhile
+#0.r_finexit = {r, z10};
+33 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+-1
+verb
+2
+finexit
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+z1
+0
+1
+z2
+0
+2
+z3
+0
+3
+z4
+0
+4
+z5
+0
+5
+z6
+0
+6
+z7
+0
+7
+z8
+0
+8
+z9
+0
+9
+z10
+0
+10
+r
+4
+1
+2
+body
+2 rt_stack slots in use
+0
+5
+4
+2
+0
+0
+0
+75
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+finexit
+finexit
+6
+59 0 57
+1795793029 1562309292 0
+0
+10
+0
+0 0 0 50
+language version 15
+.src 9
+w1 = 1; w2 = 2; w3 = 3; w4 = 4; w5 = 5; w6 = 6; w7 = 7; w8 = 8; w9 = 9; w10 = 10;
+fork (0)
+  w11 = 11;
+  suspend(5);
+  #0.r_fork = {w1, w10, w11};
+endfork
+fork (4)
+  #0.r_later = {w2, w9};
+endfork
+33 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+-1
+verb
+2
+forkv
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+w1
+0
+1
+w2
+0
+2
+w3
+0
+3
+w4
+0
+4
+w5
+0
+5
+w6
+0
+6
+w7
+0
+7
+w8
+0
+8
+w9
+0
+9
+w10
+0
+10
+w11
+0
+11
+0 rt_stack slots in use
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+forkv
+forkv
+6
+8 0 6
+1795793029 331037229 0
+0
+10
+0
+2 0 0 50
+language version 13
+fork (0)
+#8:outer();
+endfork
+return 1;
+.
+20 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+6 0 5
+language version 15
+.src 3
+o1 = 1; o2 = 2; o3 = 3; o4 = 4; o5 = 5; o6 = 6; o7 = 7; o8 = 8; o9 = 9;
+x = this:mid(o9);
+#0.r_nested = {x, o1, o9};
+32 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+6
+caller
+1
+-1
+verb
+2
+outer
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+o1
+0
+1
+o2
+0
+2
+o3
+0
+3
+o4
+0
+4
+o5
+0
+5
+o6
+0
+6
+o7
+0
+7
+o8
+0
+8
+o9
+0
+9
+x
+6
+0 rt_stack slots in use
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+outer
+outer
+6
+33 0 32
+language version 15
+.src 3
+m1 = 1; m2 = 2; m3 = 3; m4 = 4; m5 = 5; m6 = 6; m7 = 7; m8 = 8; m9 = 9; m10 = 10; m11 = 11;
+suspend(5);
+return {args[1], m11};
+33 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+8
+caller
+1
+8
+verb
+2
+mid
+args
+4
+1
+0
+9
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+m1
+0
+1
+m2
+0
+2
+m3
+0
+3
+m4
+0
+4
+m5
+0
+5
+m6
+0
+6
+m7
+0
+7
+m8
+0
+8
+m9
+0
+9
+m10
+0
+10
+m11
+0
+11
+0 rt_stack slots in use
+0
+-111
+1
+8
+1
+8
+8 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+mid
+mid
+6
+38 0 36
+1795793029 1004847509 0
+0
+10
+0
+0 0 0 50
+language version 15
+fork (0)
+e1 = 1;
+e2 = 2;
+e3 = 3;
+e4 = 4;
+e5 = 5;
+e6 = 6;
+e7 = 7;
+e8 = 8;
+e9 = 9;
+e10 = 10;
+e11 = 11;
+e12 = 12;
+c = $#00FF7F;
+s = "x\ny";
+suspend(5);
+$r_eval = {e1, e12, c, s, typeof(c) == COLOR};
+endfork
+return 1;
+.
+36 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+BYTES
+0
+13
+COLOR
+0
+14
+e1
+0
+1
+e2
+0
+2
+e3
+0
+3
+e4
+0
+4
+e5
+0
+5
+e6
+0
+6
+e7
+0
+7
+e8
+0
+8
+e9
+0
+9
+e10
+0
+10
+e11
+0
+11
+e12
+0
+12
+c
+14
+65407
+s
+2
+xÀŠy
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+52 0 50
+1795793029 1845248026 0
+0
+10
+0
+0 0 0 50
+language version 13
+fork (0)
+e1 = 1;
+e2 = 2;
+e3 = 3;
+e4 = 4;
+e5 = 5;
+e6 = 6;
+e7 = 7;
+e8 = 8;
+e9 = 9;
+e10 = 10;
+e11 = 11;
+e12 = 12;
+suspend(5);
+$r_eval2 = {e1, e12};
+endfork
+return 1;
+.
+32 variables
+NUM
+0
+0
+OBJ
+0
+1
+STR
+0
+2
+LIST
+0
+4
+ERR
+0
+3
+player
+1
+7
+this
+1
+-1
+caller
+1
+2
+verb
+2
+
+args
+4
+0
+argstr
+2
+
+dobj
+1
+-1
+dobjstr
+2
+
+prepstr
+2
+
+iobj
+1
+-1
+iobjstr
+2
+
+INT
+0
+0
+FLOAT
+0
+9
+MAP
+0
+10
+ANON
+0
+12
+e1
+0
+1
+e2
+0
+2
+e3
+0
+3
+e4
+0
+4
+e5
+0
+5
+e6
+0
+6
+e7
+0
+7
+e8
+0
+8
+e9
+0
+9
+e10
+0
+10
+e11
+0
+11
+e12
+0
+12
+0 rt_stack slots in use
+0
+-111
+1
+-1
+1
+-1
+-1 -7 -8 7 -9 7 -10 -11 1
+No
+More
+Parse
+Infos
+
+Input to EVAL
+6
+42 0 40
+0 interrupted tasks
+1 active connections with listeners
+7 0
+9
+#0
+System Object
+16
+3
+1
+-1
+4
+0
+1
+1
+4
+0
+4
+do_login_command
+3
+173
+-1
+handle_uncaught_error
+3
+172
+-1
+handle_task_timeout
+3
+172
+-1
+server_started
+7
+173
+-1
+14
+nothing
+system
+object
+anonymous
+server_options
+r_many
+r_try
+r_catch
+r_finexit
+r_fork
+r_later
+r_nested
+r_eval
+r_eval2
+14
+1
+-1
+4
+1
+1
+0
+4
+1
+1
+1
+4
+1
+1
+5
+3
+1
+1
+6
+3
+1
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+0
+0
+7
+3
+#1
+Root Class
+144
+3
+1
+-1
+4
+0
+1
+-1
+4
+7
+1
+0
+1
+2
+1
+3
+1
+4
+1
+5
+1
+6
+1
+8
+0
+0
+0
+#2
+The First Room
+0
+3
+1
+-1
+4
+3
+1
+3
+1
+4
+1
+7
+1
+1
+4
+0
+1
+eval
+3
+88
+-2
+0
+0
+#3
+Wizard
+7
+3
+1
+2
+4
+0
+1
+1
+4
+0
+0
+0
+0
+#4
+Programmer
+3
+4
+1
+2
+4
+0
+1
+1
+4
+0
+0
+0
+0
+#5
+Anonymous Class
+256
+3
+1
+-1
+4
+0
+1
+1
+4
+0
+0
+0
+0
+#6
+Server Options
+0
+3
+1
+-1
+4
+0
+1
+1
+4
+0
+0
+0
+0
+#7
+
+7
+7
+1
+2
+4
+0
+1
+-1
+4
+0
+0
+0
+0
+#8
+
+0
+7
+1
+-1
+4
+0
+1
+1
+4
+0
+8
+many
+7
+173
+-1
+trye
+7
+173
+-1
+inner
+7
+173
+-1
+catchx
+7
+173
+-1
+finexit
+7
+173
+-1
+forkv
+7
+173
+-1
+outer
+7
+173
+-1
+mid
+7
+173
+-1
+0
+0
+0
+13
+#0:0
+if ((args && (length(args) == 1)) && (args[1] == "shutdown"))
+reset_max_object();
+while (max_object() > #6)
+((ticks_left() < 2000) || (seconds_left() < 2)) && suspend(0);
+`recycle(max_object()) ! ANY';
+reset_max_object();
+endwhile
+boot_player(player);
+shutdown();
+endif
+if ((args && (length(args) > 1)) && (args[1] == "connect"))
+if (args[2] == "wizard")
+o = create($nothing);
+o.owner = o;
+set_player_flag(o, 1);
+o.programmer = 1;
+o.wizard = 1;
+move(o, #2);
+switch_player(player, o, 1);
+return;
+elseif (args[2] == "programmer")
+o = create($nothing);
+o.owner = o;
+set_player_flag(o, 1);
+o.programmer = 1;
+move(o, #2);
+switch_player(player, o, 1);
+return;
+elseif (args[2] == "player")
+o = create($nothing);
+o.owner = o;
+set_player_flag(o, 1);
+move(o, #2);
+switch_player(player, o, 1);
+return;
+endif
+endif
+.
+#0:1
+callers() && raise(E_PERM, "Server task");
+{code, message, value, traceback, formatted} = args;
+for line in (formatted)
+server_log(line);
+endfor
+.
+#0:2
+callers() && raise(E_PERM, "Server task");
+{resource, traceback, formatted} = args;
+for line in (formatted)
+server_log(line);
+endfor
+.
+#0:3
+.src 6
+fork (3)
+  for p in ({"r_many", "r_try", "r_catch", "r_finexit", "r_fork", "r_later", "r_nested", "r_eval", "r_eval2"})
+    server_log(tostr("RESULT ", p, " ", toliteral(#0.(p))));
+  endfor
+  shutdown();
+endfork
+#2:0
+set_task_perms(player);
+try
+try
+notify(player, "-=!-^-!=-");
+notify(player, toliteral(eval(argstr)));
+except e (ANY)
+notify(player, toliteral({2, e}));
+endtry
+finally
+notify(player, "-=!-v-!=-");
+endtry
+.
+#8:0
+.src 5
+a1 = 1; a2 = 2; a3 = 3; a4 = 4; a5 = 5; a6 = 6; a7 = 7; a8 = 8; a9 = 9; a10 = 10; a11 = 11; a12 = 12;
+b = b"ab"; c = $#red;
+n = tonum("5") + length(encode("\u{e9}")) + length(sqlite_handles());
+suspend(5);
+#0.r_many = {a1, a7, a12, b, c, n, typeof(b) == BYTES, typeof(c) == COLOR, BYTES, COLOR};
+#8:1
+.src 9
+x1 = 1; x2 = 2; x3 = 3; x4 = 4; x5 = 5; x6 = 6; x7 = 7; x8 = 8; x9 = 9; x10 = 10;
+try
+  suspend(5);
+  r = "body";
+  raise(E_PERM);
+except e (E_PERM)
+  r = {r, "except", x10};
+endtry
+#0.r_try = r;
+#8:2
+.src 2
+suspend(5);
+raise(E_INVARG);
+#8:3
+.src 3
+y1 = 1; y2 = 2; y3 = 3; y4 = 4; y5 = 5; y6 = 6; y7 = 7; y8 = 8; y9 = 9; y10 = 10;
+v = `this:inner() ! E_INVARG => "caught"';
+#0.r_catch = {v, y10};
+#8:4
+.src 12
+z1 = 1; z2 = 2; z3 = 3; z4 = 4; z5 = 5; z6 = 6; z7 = 7; z8 = 8; z9 = 9; z10 = 10;
+r = {};
+while (1)
+  try
+    r = {@r, "body"};
+    break;
+  finally
+    suspend(5);
+    r = {@r, "finally", z9};
+  endtry
+endwhile
+#0.r_finexit = {r, z10};
+#8:5
+.src 9
+w1 = 1; w2 = 2; w3 = 3; w4 = 4; w5 = 5; w6 = 6; w7 = 7; w8 = 8; w9 = 9; w10 = 10;
+fork (0)
+  w11 = 11;
+  suspend(5);
+  #0.r_fork = {w1, w10, w11};
+endfork
+fork (4)
+  #0.r_later = {w2, w9};
+endfork
+#8:6
+.src 3
+o1 = 1; o2 = 2; o3 = 3; o4 = 4; o5 = 5; o6 = 6; o7 = 7; o8 = 8; o9 = 9;
+x = this:mid(o9);
+#0.r_nested = {x, o1, o9};
+#8:7
+.src 3
+m1 = 1; m2 = 2; m3 = 3; m4 = 4; m5 = 5; m6 = 6; m7 = 7; m8 = 8; m9 = 9; m10 = 10; m11 = 11;
+suspend(5);
+return {args[1], m11};

@@ -258,6 +258,7 @@ set(src_CXXSRCS
     src/storage.cc
     src/streams.cc
     src/str_intern.cc
+    src/stunt_fork.cc
     src/sym_table.cc
     src/system.cc
     src/tasks.cc

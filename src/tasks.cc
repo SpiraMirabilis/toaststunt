@@ -44,6 +44,7 @@
 #include "streams.h"
 #include "structures.h"
 #include "tasks.h"
+#include "stunt_fork.h"
 #include "utils.h"
 #include "verbs.h"
 #include "version.h"
@@ -2108,6 +2109,8 @@ read_task_queue(DbReader& r)
             return 0;
         }
         rt_env = reorder_rt_env(old_rt_env, old_names, old_size, program);
+        if (r.stunt_fork())
+            fix_stunt_fork_rt_env(rt_env, program);
         if (program->has_source) {
             /* see write_forked_task() */
             int f_index = dummy - 2;
@@ -2159,7 +2162,18 @@ read_task_queue(DbReader& r)
             return 0;
         }
 
-        if (!(t->t.suspended.the_vm = read_vm(r, task_id))) {
+        bool dropped = false;
+
+        if (!(t->t.suspended.the_vm = read_vm(r, task_id,
+                                              r.stunt_fork() ? &dropped
+                                                             : nullptr))) {
+            if (dropped) {
+                errlog("READ_TASK_QUEUE: Dropping suspended task %d, "
+                       "which this server cannot resume\n", task_id);
+                free_var(t->t.suspended.value);
+                myfree(t, M_TASK);
+                continue;
+            }
             errlog("READ_TASK_QUEUE: Bad suspended task vm, count = %d\n",
                    suspended_count);
             return 0;
@@ -2194,7 +2208,15 @@ read_task_queue(DbReader& r)
             return 0;
         }
 
-        if (!(the_vm = read_vm(r, task_id))) {
+        bool dropped = false;
+
+        if (!(the_vm = read_vm(r, task_id,
+                               r.stunt_fork() ? &dropped : nullptr))) {
+            if (dropped) {
+                errlog("READ_TASK_QUEUE: Dropping interrupted task %d, "
+                       "which this server cannot resume\n", task_id);
+                continue;
+            }
             errlog("READ_TASK_QUEUE: Bad interrupted task vm, count = %d\n",
                    interrupted_count);
             return 0;
@@ -2210,6 +2232,10 @@ read_task_queue(DbReader& r)
         enqueue_waiting(t);
     }
 
+    if (r.stunt_fork() && stunt_fork_moved_activs)
+        oklog("LOADING: Moved the program counters of %d activation%s to "
+              "this server's code\n", stunt_fork_moved_activs,
+              stunt_fork_moved_activs == 1 ? "" : "s");
     return 1;
 }
 

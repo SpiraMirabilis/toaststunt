@@ -22,7 +22,10 @@
 class DbReader;
 class DbWriter;
 
-extern vm read_vm(DbReader&, int task_id);
+extern vm read_vm(DbReader&, int task_id, bool *dropped = nullptr);
+				/* With DROPPED, a task of the stunt fork
+				 * that cannot be run here (see read_activ())
+				 * sets *DROPPED and gives nullptr. */
 extern void write_vm(DbWriter&, vm);
 
 extern vm new_vm(int task_id, Var local, int stack_size); /* Creates a new vm.

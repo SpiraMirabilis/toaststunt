@@ -334,9 +334,27 @@ with source keep it as written.
 
 ### Tasks
 
-Suspended tasks are saved with positions in their program's code, and
-the same program compiles to code of other lengths here. A suspended
-task of the fork's whose code differs fails to load.
+The fork's forked and suspended tasks resume where they were. That
+takes some work: a suspended task is saved with positions in its
+program's code, and the same program compiles to code of other lengths
+here (this server has four more built-in variables, so a program's own
+variables get other slots, and calls of built-in functions numbered
+past 255 here are longer). The server compiles each task's program as
+the fork did, and moves its program counter, and the places its
+`except`, `catch` and `finally` handlers go, to the same instructions in
+this server's code. The log says how many it moved.
+
+The fork wrote a suspended task as the earliest version its program
+needed, also when the program had been compiled as a later one, whose
+code is laid out differently. Such a task fails to load in the fork
+itself ("Bad PC for suspended task"). Here the later versions are tried
+too, and the log names each task found that way. A task that fits none
+of them is dropped, and the log says so.
+
+Their variables `BYTES` and `COLOR` get this server's type codes, and
+`WAIF`, `BOOL`, `true` and `false` their values. Values that hold one of
+the fork's type codes as a number (say, a result of `typeof()` kept in a
+property) are not changed.
 
 ### Built-in functions
 

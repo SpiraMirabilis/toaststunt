@@ -135,7 +135,16 @@ Var *reorder_rt_env(Var * old_rt_env, Str *old_names,
 		    int old_size, Program * prog);
 extern void free_reordered_rt_env_values(void);
 extern void write_activ(DbWriter&, activation a);
-extern int read_activ(DbReader&, activation * a, int which_vector);
+extern int read_activ(DbReader&, activation * a, int which_vector,
+                      bool *dropped = nullptr);
+				/* With DROPPED, an activation of a task that
+				 * the stunt fork wrote whose program counter
+				 * cannot be translated (see stunt_fork.h)
+				 * sets *DROPPED instead of failing: it is
+				 * read, but not to be run. */
+extern void drop_loaded_vm(vm);
+				/* Frees a task read from the database but
+				 * not kept, once loading is done. */
 extern Var make_rt_var_map(Var * rt_env, Str *var_names, unsigned size);
 
 extern bool get_thread_mode();

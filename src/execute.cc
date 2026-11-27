@@ -16,6 +16,7 @@
  *****************************************************************************/
 
 #include <chrono>
+#include <vector>
 #include <string.h>
 #include <stdarg.h>
 
@@ -48,6 +49,7 @@
 #include "version.h"
 #include "background.h"
 #include "unparse.h"
+#include "stunt_fork.h"
 
 /* the following globals are the guts of the virtual machine: */
 static activation *activ_stack = nullptr;
@@ -4091,9 +4093,23 @@ reorder_rt_env(Var * old_rt_env, Str *old_names,
     return rt_env;
 }
 
+/* Tasks read from the database but not kept (see read_vm()).  Like the
+ * values above, they may refer to anonymous objects not yet loaded. */
+static std::vector<vm> dropped_vms;
+
+void
+drop_loaded_vm(vm the_vm)
+{
+    dropped_vms.push_back(the_vm);
+}
+
 void
 free_reordered_rt_env_values(void)
 {
+    for (vm the_vm : dropped_vms)
+        free_vm(the_vm, 1);
+    dropped_vms.clear();
+
     free_var(temp_vars);
 }
 
@@ -4142,10 +4158,10 @@ check_pc_validity(Program * prog, int which_vector, unsigned pc)
 }
 
 int
-read_activ(DbReader& r, activation * a, int which_vector)
+read_activ(DbReader& r, activation * a, int which_vector, bool *dropped)
 {
     DB_Version version;
-    unsigned int v;
+    unsigned int v, fork_version = 0;
     Var *old_rt_env;
     Str *old_names;
     int old_size, stack_in_use;
@@ -4159,9 +4175,10 @@ read_activ(DbReader& r, activation * a, int which_vector)
     else if (r.scanf("language version %u\n", &v) != 1) {
         errlog("READ_ACTIV: Malformed language version\n");
         return 0;
-    } else if (version = (r.stunt_fork() ? stunt_fork_db_version(v)
-                                         : (DB_Version)v),
-               !check_db_version(version)) {
+    } else if (r.stunt_fork()
+               ? (fork_version = v, version = stunt_fork_db_version(v),
+                  !check_db_version(version))
+               : (version = (DB_Version)v, !check_db_version(version))) {
         errlog("READ_ACTIV: Unrecognized language version: %u\n", v);
         return 0;
     }
@@ -4175,6 +4192,8 @@ read_activ(DbReader& r, activation * a, int which_vector)
         return 0;
     }
     a->rt_env = reorder_rt_env(old_rt_env, old_names, old_size, a->prog);
+    if (r.stunt_fork())
+        fix_stunt_fork_rt_env(a->rt_env, a->prog);
 
     max_stack = (which_vector == MAIN_VECTOR
                  ? a->prog->main_vector.max_stack
@@ -4207,7 +4226,18 @@ read_activ(DbReader& r, activation * a, int which_vector)
         errlog("READ_ACTIV: no error pc.\n");
         return 0;
     }
-    if (!check_pc_validity(a->prog, which_vector, a->pc)) {
+    bool drop = false;
+
+    if (r.stunt_fork() && r.version() >= DBV_Float
+            && !translate_stunt_fork_activ(a, which_vector, fork_version)) {
+        errlog("READ_ACTIV: The stunt fork's program counter %u in %s fits "
+               "no code it compiles that program to\n",
+               a->pc, a->verbname.c_trunc());
+        if (!dropped)
+            return 0;
+        *dropped = drop = true;
+    }
+    if (!drop && !check_pc_validity(a->prog, which_vector, a->pc)) {
         errlog("READ_ACTIV: Bad PC for suspended task.\n");
         return 0;
     }
